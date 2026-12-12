@@ -47,7 +47,11 @@ pub(crate) fn browser_drag_ghost_rect(
     let has_panel_payload = egui::DragAndDrop::payload::<AssetDrag>(ctx).is_some_and(|payload| match payload.as_ref() {
         AssetDrag::Preset { scope, .. } | AssetDrag::CanonicalGroup { scope, .. } => scope == panel,
     });
-    if !has_panel_payload {
+    let captured_drag_is_down =
+        ctx.input(|input| input.pointer.primary_down()) && ctx.data(|data| data.get_temp::<BrowserDragGhost>(id).is_some_and(|ghost| ghost.source == source));
+    // Keep the visual gesture alive if a DockGroup host temporarily takes ownership of egui's
+    // drag payload while the original source response still owns the pressed pointer.
+    if !has_panel_payload && !response_dragged && !captured_drag_is_down {
         ctx.data_mut(|data| data.remove::<BrowserDragGhost>(id));
         return None;
     }
@@ -131,7 +135,7 @@ impl Painters<'_, '_> {
         for ghost in ghosts.groups {
             let GroupDragGhost { rect: ghost_rect, group_index, open, depth } = ghost;
             let Some(group) = groups.get(group_index) else { continue };
-            let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::new(("preset-group-drag", panel, ui.layer_id())));
+            let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::new(("preset-group-drag", panel, ui.layer_id())));
             let mut ghost_ui = egui::Ui::new(
                 ui.ctx().clone(),
                 egui::Id::new(("preset-group-drag-ui", panel, ui.layer_id())),
@@ -146,7 +150,7 @@ impl Painters<'_, '_> {
         }
         for ghost in ghosts.nested_groups {
             let NestedGroupDragGhost { rect: ghost_rect, open, name, depth } = ghost;
-            let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::new(("preset-group-drag", panel, ui.layer_id())));
+            let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::new(("preset-group-drag", panel, ui.layer_id())));
             let mut ghost_ui = egui::Ui::new(
                 ui.ctx().clone(),
                 egui::Id::new(("preset-group-drag-ui", panel, ui.layer_id())),
@@ -157,7 +161,9 @@ impl Painters<'_, '_> {
         }
         for ghost in ghosts.items {
             let ItemDragGhost { rect: ghost_rect, group_index, item_index, display_mode: ghost_mode, list_layout, selected } = ghost;
-            let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::new(("preset-drag", panel, ui.layer_id())));
+            // A picker lives inside a DockGroup host. Tooltip order keeps its drag card above
+            // sibling dock surfaces and canvas layers while the pointer is outside the source.
+            let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::new(("preset-drag", panel, ui.layer_id())));
             let mut ghost_ui = egui::Ui::new(
                 ui.ctx().clone(),
                 egui::Id::new(("preset-drag-ui", panel, ui.layer_id())),
@@ -191,7 +197,7 @@ impl Painters<'_, '_> {
                     );
                 }
             } else {
-                self.item(&ghost_ui, ghost_rect, group_index, item_index, ItemPaintState::Item { selected });
+                self.item(&ghost_ui, ghost_rect, group_index, item_index, ItemPaintState::DragGhost);
             }
             ghost_ui.painter().rect_stroke(ghost_rect, egui::CornerRadius::ZERO, egui::Stroke::new(2.0, tokens.accent), egui::StrokeKind::Middle);
         }
@@ -208,8 +214,12 @@ pub(crate) fn advance_item_rename(st: &mut PresetUi, panel: &str) {
 }
 
 /// Canvas drop bounds used by preset-browser adapters, excluding the ruler strips.
-pub(crate) fn canvas_drop_rect(app: &PhotocraftApp) -> Rect {
-    app.last_canvas_rect
+pub(crate) fn canvas_drop_rect(app: &PhotocraftApp, ui: &egui::Ui) -> Rect {
+    if app.ui.extras.rulers {
+        crate::canvas::rulers::content_rect(ui, app.last_canvas_rect)
+    } else {
+        app.last_canvas_rect
+    }
 }
 
 /// Shared payload for dragging an asset or one of its group headers.
@@ -369,6 +379,10 @@ pub(super) fn apply_browser_node_selection(
     } else {
         sink.select_node(panel, id.clone(), modifiers.ctrl);
     }
+    // Selection is painted earlier in this UI pass than the pointer-release response is handled.
+    // Schedule a follow-up pass so the selected state is visible immediately, even when the
+    // pointer remains stationary and the host event loop would otherwise go idle.
+    ui.ctx().request_repaint();
 }
 
 /// Apply shared click/double-click selection semantics and emit the corresponding browser action.

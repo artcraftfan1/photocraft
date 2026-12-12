@@ -55,7 +55,10 @@ fn picker_merge_regression_dragging_a_card_after_wheel_scrolling_keeps_drag_and_
     let target_label = "Group 6 card B";
     let source = h.get_by_label(source_label).rect().center();
     let target = h.get_by_label(target_label).rect().center();
-    assert!(viewport.contains(source) && viewport.contains(target), "drag source and target should both be visible after scrolling: viewport={viewport:?}, source={source:?}, target={target:?}");
+    assert!(
+        viewport.contains(source) && viewport.contains(target),
+        "drag source and target should both be visible after scrolling: viewport={viewport:?}, source={source:?}, target={target:?}"
+    );
     pointer_drag(&mut h, source, target);
 
     assert!(h.state().0.browser_node_selected(PANEL, &PickerId::item("Group 6", "g6-a")), "the card remains selectable and draggable after scrolling");
@@ -319,6 +322,3 @@ fn item_drag_preview_follows_cursor_with_original_pickup_offset_after_leaving_as
         "drag preview should fall back to its pickup position when PointerGone removes the cursor; source={source:?}, app={app_clip:?}, picker={picker_clip:?}, pixel={snapped_pixel:?}"
     );
 }
-
-
-

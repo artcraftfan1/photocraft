@@ -229,6 +229,3 @@ fn test_drop_geometry<S>(h: &Harness<'static, S>) -> super::BrowserDropGeometryS
 
 #[path = "browser_ui_tests/browser_model_tests.rs"]
 mod browser_model_tests;
-
-
-

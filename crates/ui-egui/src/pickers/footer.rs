@@ -1,9 +1,9 @@
 //! Standard preset-picker footer controls, independent of the shell's viewport sizing.
 
-use egui::vec2;
 use craft::behavior::IconId;
 use craft::ui::buttons::IconButton;
 use craft::ui::contract::{Props as _, Show as _};
+use egui::vec2;
 
 use crate::pickers::state::PresetUi;
 
@@ -49,40 +49,52 @@ fn delete_action(st: &PresetUi, panel: &str) -> Option<FooterAction> {
 /// Draw the standard footer controls and return requested actions without dispatching them.
 pub(crate) fn draw(ui: &mut egui::Ui, st: &mut PresetUi, panel: &str, footer: FooterOptions) -> Vec<FooterAction> {
     let mut actions = Vec::new();
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        if footer.size_slider {
-            let size = *st.sizes.get(panel).unwrap_or(&40.0);
-            let mut next = size;
-            ui.add_sized(vec2(90.0, 18.0), egui::Slider::new(&mut next, crate::pickers::browser::asset_browser::MIN_THUMB..=96.0).show_value(false))
-                .on_hover_text(tl!("Thumbnail size (smallest: list)"));
-            if (next - size).abs() > 0.01 {
-                st.sizes.insert(panel.to_string(), next);
+    super::shell::with_horizontal_inset(ui, 4.0, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            if footer.size_slider {
+                let size = *st.sizes.get(panel).unwrap_or(&40.0);
+                let mut next = size;
+                ui.add_sized(vec2(90.0, 18.0), egui::Slider::new(&mut next, crate::pickers::browser::asset_browser::MIN_THUMB..=96.0).show_value(false))
+                    .on_hover_text(tl!("Thumbnail size (smallest: list)"));
+                if (next - size).abs() > 0.01 {
+                    st.sizes.insert(panel.to_string(), next);
+                }
             }
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if footer.delete {
-                let delete = delete_action(st, panel);
-                let response = ui.add_enabled_ui(delete.is_some(), |ui| {
-                    IconButton::new(IconId::new(crate::icons::FOOTER_DELETE)).label(tl!("Delete")).tooltip(tl!("Delete")).show(ui)
-                }).inner;
-                if response.clicked()
-                    && let Some(action) = delete
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if footer.delete {
+                    let delete = delete_action(st, panel);
+                    let response = ui
+                        .add_enabled_ui(delete.is_some(), |ui| {
+                            IconButton::new(IconId::new(crate::icons::FOOTER_DELETE)).label(tl!("Delete")).tooltip(tl!("Delete")).show(ui)
+                        })
+                        .inner;
+                    if response.clicked()
+                        && let Some(action) = delete
+                    {
+                        actions.push(action);
+                    }
+                }
+                if footer.new_item {
+                    let new_item = ui
+                        .add_enabled_ui(footer.new_item_enabled, |ui| {
+                            IconButton::new(IconId::new(crate::icons::FOOTER_NEW)).label(footer.new_tip).tooltip(footer.new_tip).show(ui)
+                        })
+                        .inner;
+                    if new_item.clicked() {
+                        actions.push(FooterAction::New);
+                    }
+                }
+                if footer.new_group
+                    && IconButton::new(IconId::new(crate::icons::FOOTER_NEW_GROUP))
+                        .label(tl!("Create new group"))
+                        .tooltip(tl!("Create new group"))
+                        .show(ui)
+                        .clicked()
                 {
-                    actions.push(action);
+                    actions.push(FooterAction::NewGroup);
                 }
-            }
-            if footer.new_item {
-                let new_item = ui.add_enabled_ui(footer.new_item_enabled, |ui| {
-                    IconButton::new(IconId::new(crate::icons::FOOTER_NEW)).label(footer.new_tip).tooltip(footer.new_tip).show(ui)
-                }).inner;
-                if new_item.clicked() {
-                    actions.push(FooterAction::New);
-                }
-            }
-            if footer.new_group && IconButton::new(IconId::new(crate::icons::FOOTER_NEW_GROUP)).label(tl!("Create new group")).tooltip(tl!("Create new group")).show(ui).clicked() {
-                actions.push(FooterAction::NewGroup);
-            }
+            });
         });
     });
     actions
@@ -177,5 +189,3 @@ mod tests {
         assert_eq!(delete_action(&state, "gradients"), None);
     }
 }
-
-

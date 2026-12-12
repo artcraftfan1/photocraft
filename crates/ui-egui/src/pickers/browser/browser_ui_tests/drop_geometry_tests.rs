@@ -390,6 +390,3 @@ fn actual_root_card_drop_on_root_group_header_with_multiple_root_cards_is_commit
 
     assert_eq!(h.state().2, [("B".into(), "b1".into(), "A".into(), 0)]);
 }
-
-
-

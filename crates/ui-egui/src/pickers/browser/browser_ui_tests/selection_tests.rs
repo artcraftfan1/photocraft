@@ -154,6 +154,3 @@ fn picker_merge_regression_background_target_only_clears_selection_on_empty_brow
     h.run_steps(2);
     assert!(h.state().0.browser_selection.get(PANEL).is_none_or(|selection| selection.is_empty()), "empty space within the browser viewport clears selection");
 }
-
-
-

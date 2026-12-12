@@ -73,6 +73,3 @@ fn layout_hierarchy_rejects_root_group_drops_into_path_aware_nested_targets() {
         );
     }
 }
-
-
-

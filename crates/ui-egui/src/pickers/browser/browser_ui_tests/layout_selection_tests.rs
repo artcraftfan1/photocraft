@@ -532,6 +532,3 @@ fn text_only_elides_long_fixed_width_labels_without_losing_the_full_accessible_n
     harness.run_steps(3);
     assert!(harness.query_all_by_label(name).next().is_some(), "the full preset name remains available to accessibility and hover help");
 }
-
-
-

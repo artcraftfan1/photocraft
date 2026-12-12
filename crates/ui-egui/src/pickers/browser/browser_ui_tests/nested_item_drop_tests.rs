@@ -121,6 +121,3 @@ fn actual_nested_card_drop_at_root_append_area_promotes_card_to_root_level() {
     );
     assert!(!h.state().0.layout.hierarchy_order[PANEL]["B"].contains(&HierarchyOrderEntry::Item("b1".into())));
 }
-
-
-

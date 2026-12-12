@@ -20,7 +20,7 @@ pub(crate) use crate::pickers::browser::browser_interaction::{
 use crate::pickers::browser::context_menu::{BrowserDeleteContext, selected_delete_actions};
 use crate::pickers::browser::dragging::{
     BrowserDragState, canvas_drop_target, register_browser_item_drop_targets, register_card, register_group_indent_drop_targets, register_group_objects,
-    register_indentation_objects, register_root_objects, resolve_canonical_drop,
+    register_indentation_objects, register_root_objects, resolve_canonical_drop, take_canvas_drop,
 };
 use crate::pickers::browser::dragging_model::DropMoveIntent;
 use crate::pickers::browser::groups::{GROUP_HEADER_HEIGHT, group_open, nested_header as draw_nested_folder_header, row_indent};
@@ -38,6 +38,12 @@ use crate::theme::Tokens;
 
 pub(crate) const MIN_THUMB: f32 = 20.0;
 
+/// A closed-hand drag cursor on platforms with a native hand; Windows' winit mapping uses the
+/// four-way move cursor for Grabbing, so retain the distinct hand fallback there.
+fn browser_drag_cursor() -> craft::behavior::CursorIcon {
+    if cfg!(target_os = "windows") { craft::behavior::CursorIcon::PointingHand } else { craft::behavior::CursorIcon::Grabbing }
+}
+
 #[cfg(test)]
 use crate::pickers::browser::browser_interaction::advance_item_rename;
 #[cfg(test)]
@@ -54,9 +60,9 @@ fn edge_scroll_delta(pointer: Option<Pos2>, clip: Rect, dragging: bool, stable_d
     let edge = 28.0_f32.min(clip.height() * 0.25);
     let speed = 520.0 * stable_dt.clamp(0.0, 0.05);
     if pointer.y < clip.top() + edge {
-        -speed * ((clip.top() + edge - pointer.y) / edge).clamp(0.0, 1.0)
+        speed * ((clip.top() + edge - pointer.y) / edge).clamp(0.0, 1.0)
     } else if pointer.y > clip.bottom() - edge {
-        speed * ((pointer.y - (clip.bottom() - edge)) / edge).clamp(0.0, 1.0)
+        -speed * ((pointer.y - (clip.bottom() - edge)) / edge).clamp(0.0, 1.0)
     } else {
         0.0
     }
@@ -577,6 +583,8 @@ pub(crate) enum ItemPaintState {
     Recent,
     /// Floating drag preview originating from the compact history strip.
     RecentDragGhost,
+    /// Floating drag preview originating from a browser card.
+    DragGhost,
 }
 /// Consumer preview painter for a grid card, list thumbnail, or drag ghost.
 pub(crate) type PaintItem<'a> = dyn FnMut(&egui::Ui, Rect, usize, usize, ItemPaintState) + 'a;
@@ -698,14 +706,22 @@ fn draw_browser_group_header(
     painters: &mut Painters<'_, '_>,
 ) -> (Rect, egui::Response) {
     if painters.has_group() {
-        let (allocated_rect, allocated) = ui.allocate_exact_size(vec2(ui.available_width(), GROUP_HEADER_HEIGHT), Sense::hover());
+        let (id, allocated_rect) = ui.allocate_space(vec2(ui.available_width(), GROUP_HEADER_HEIGHT));
         let rect = Rect::from_min_max(pos2(ui.clip_rect().left(), allocated_rect.top()), pos2(allocated_rect.right(), allocated_rect.bottom()));
-        let response = ui.interact(inset_row_rect(rect, depth), allocated.id, Sense::click_and_drag());
+        // Reserve layout space first and register only one interactive hit target. The old
+        // hover-only allocation followed by a second `interact` reused the same ID twice.
+        let response = ui.interact(rect, id, Sense::click_and_drag());
         if selected {
             ui.painter().rect_filled(inset_row_rect(rect, depth), egui::CornerRadius::ZERO, crate::theme::Tokens::get(ui.ctx()).picker_selection());
         }
         painters.group(ui, rect, group, open, response.hovered() || response.dragged(), 1.0);
-        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if response.hovered() {
+            craft::ui::runtime::cursor::request(
+                ui.ctx(),
+                craft::behavior::Cursor::System(craft::behavior::CursorIcon::PointingHand),
+                craft::behavior::CursorPriority::Hover,
+            );
+        }
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, group.display_label()));
         (rect, response)
     } else {
@@ -761,8 +777,8 @@ fn draw_nested_folder_row(
             group.path.iter().map(|part| escape_hierarchy_key_part(part)).collect::<Vec<_>>().join("/")
         ));
     }
-    drag.canonical_drop.group_headers.push((node_id.clone(), inset_row_rect(rect, row_depth), row_depth, group_open));
-    drag.canonical_drop.node_bounds.borrow_mut().insert(node_id.clone(), inset_row_rect(rect, row_depth));
+    drag.canonical_drop.group_headers.push((node_id.clone(), rect, row_depth, group_open));
+    drag.canonical_drop.node_bounds.borrow_mut().insert(node_id.clone(), rect);
     if capabilities.group_drag {
         let selection = selected_drag_nodes(sink.state, panel, hierarchy.visible_selection_order, &node_id, hierarchy.hierarchy);
         asset_browser_header_drag_source_with_id(&response, panel, node_id.clone(), name, &selection);
@@ -810,6 +826,7 @@ fn paint_browser_item(
             let label_rect = Rect::from_min_max(pos2(rect.left() + 8.0, rect.top()), rect.right_bottom());
             let mut label_ui = ui.new_child(egui::UiBuilder::new().max_rect(label_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
             label_ui.set_clip_rect(label_rect.intersect(ui.clip_rect()));
+            label_ui.style_mut().visuals.override_text_color = Some(egui::Color32::WHITE);
             if let Some(rename) = inline_rename.as_mut().filter(|rename| {
                 rename.panel == panel
                     && rename.group == painted.item.group.name
@@ -854,6 +871,7 @@ fn paint_browser_item(
             let label_rect = Rect::from_min_max(pos2(thumb_rect.right() + 8.0, rect.top()), rect.right_bottom());
             let mut label_ui = ui.new_child(egui::UiBuilder::new().max_rect(label_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
             label_ui.set_clip_rect(label_rect.intersect(ui.clip_rect()));
+            label_ui.style_mut().visuals.override_text_color = Some(egui::Color32::WHITE);
             if let Some(rename) = inline_rename.as_mut().filter(|rename| {
                 rename.panel == panel
                     && rename.group == painted.item.group.name
@@ -862,7 +880,7 @@ fn paint_browser_item(
             }) {
                 return paint_item_name(&mut label_ui, rename, panel, &painted.item.group.name, painted.item.item);
             }
-            label_ui.painter().text(pos2(label_rect.left(), rect.center().y), Align2::LEFT_CENTER, name, FontId::proportional(11.5), tokens.text);
+            label_ui.painter().text(pos2(label_rect.left(), rect.center().y), Align2::LEFT_CENTER, name, FontId::proportional(11.5), egui::Color32::WHITE);
         }
     } else {
         asset_browser_item_info(response, name, selected);
@@ -910,10 +928,17 @@ fn prepare_browser_item_cell<'a>(
     let response = if browser_drag_active {
         // On Windows winit maps Grabbing and Move to the same four-arrow cursor. Use the
         // existing platform-aware hand cursor so a drag remains visibly distinct there too.
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        craft::ui::runtime::cursor::request(ui.ctx(), craft::behavior::Cursor::System(browser_drag_cursor()), craft::behavior::CursorPriority::Drag);
         response
     } else if ctx.capabilities.pointing_hand_cursor {
-        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+        if response.hovered() {
+            craft::ui::runtime::cursor::request(
+                ui.ctx(),
+                craft::behavior::Cursor::System(craft::behavior::CursorIcon::PointingHand),
+                craft::behavior::CursorPriority::Hover,
+            );
+        }
+        response
     } else {
         response
     };
@@ -1080,6 +1105,7 @@ pub(crate) fn browser(ui: &mut egui::Ui, st: &mut PresetUi, adapter: &mut Browse
                         sink.emit(BrowserAction::BeginInlineRenameGroup { group: g.name.clone(), group_path: Vec::new() });
                     }
                     let header_hit_rect = inset_row_rect(header_rect, depth);
+                    let row_hit_rect = header_rect;
                     let disclosure_rect = Rect::from_min_max(
                         pos2(header_hit_rect.left(), header_hit_rect.top()),
                         pos2((header_hit_rect.left() + 18.0).min(header_hit_rect.right()), header_hit_rect.bottom()),
@@ -1087,12 +1113,20 @@ pub(crate) fn browser(ui: &mut egui::Ui, st: &mut PresetUi, adapter: &mut Browse
                     let disclosure = ui.interact(disclosure_rect, response.id.with("disclosure"), Sense::click());
                     let browser_drag_active = response.dragged_by(egui::PointerButton::Primary) || egui::DragAndDrop::payload::<AssetDrag>(ui.ctx()).is_some();
                     if browser_drag_active {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        craft::ui::runtime::cursor::request(
+                            ui.ctx(),
+                            craft::behavior::Cursor::System(browser_drag_cursor()),
+                            craft::behavior::CursorPriority::Drag,
+                        );
                     } else if capabilities.group_drag && response.hovered() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        craft::ui::runtime::cursor::request(
+                            ui.ctx(),
+                            craft::behavior::Cursor::System(craft::behavior::CursorIcon::PointingHand),
+                            craft::behavior::CursorPriority::Hover,
+                        );
                     }
-                    drag_state.canonical_drop.group_headers.push((group_id.clone(), header_hit_rect, depth, open));
-                    drag_state.canonical_drop.node_bounds.borrow_mut().insert(group_id.clone(), header_hit_rect);
+                    drag_state.canonical_drop.group_headers.push((group_id.clone(), row_hit_rect, depth, open));
+                    drag_state.canonical_drop.node_bounds.borrow_mut().insert(group_id.clone(), row_hit_rect);
                     if capabilities.group_drag {
                         let selection = selected_drag_nodes(sink.state, panel, &projection.visible_selection_order, &group_id, &projection.hierarchy);
                         asset_browser_header_drag_source_with_id(&response, panel, group_id.clone(), g.display_label(), &selection);
@@ -1131,7 +1165,7 @@ pub(crate) fn browser(ui: &mut egui::Ui, st: &mut PresetUi, adapter: &mut Browse
                     {
                         sink.select_node(panel, group_id, false);
                     }
-                    drag_state.headers.push((gi, inset_row_rect(header_rect, depth), g.display_label().to_owned()));
+                    drag_state.headers.push((gi, row_hit_rect, g.display_label().to_owned()));
                     if let Some(action) = paint_group_name(ui, header_rect, depth, panel, g.display_label(), &[], &mut sink.state.inline_group_renaming) {
                         sink.state.inline_group_renaming = None;
                         sink.emit(action);
@@ -1363,10 +1397,14 @@ pub(crate) fn browser(ui: &mut egui::Ui, st: &mut PresetUi, adapter: &mut Browse
         },
         browser_ctx.tokens.accent,
     );
+    // The source card's Response can lose release ownership when a drag crosses from this dock
+    // surface onto the canvas. Fall back to the shared payload after hierarchy drops have had the
+    // first opportunity to consume it.
+    let dropped = drag_state.dropped.or_else(|| take_canvas_drop(ui.ctx(), panel, canvas, browser_parent_clip, &projection.hierarchy_identities));
     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("preset-browser-rect", panel)), scroll.inner_rect));
     let recorded: Vec<(String, Rect)> = drag_state.headers.iter().map(|(_, r, n)| (n.clone(), *r)).collect();
     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("preset-group-headers", panel)), recorded));
-    if let Some((key, pos)) = drag_state.dropped {
+    if let Some((key, pos)) = dropped {
         ev.push(BrowserAction::Drop(key, pos));
     }
     ui.ctx().data_mut(|data| data.insert_temp(picker_registry_id, picker_ids));

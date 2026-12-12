@@ -142,6 +142,3 @@ fn actual_multi_card_same_group_reorder_uses_indices_after_prior_selected_moves(
         );
     }
 }
-
-
-

@@ -244,7 +244,7 @@ pub(crate) fn gradients_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     let root_order = missing_root_items;
     state.layout.set_hierarchy_order("gradients", "", root_order);
     let projection_keys = gradient_projection_keys(&groups);
-    let canvas = canvas_drop_rect(app);
+    let canvas = canvas_drop_rect(app, ui);
     let events = {
         let mut commit_item_move = |source_group: &str, key: &str, destination_group: &str, index: usize| {
             run(app, "gradient.presets.edit", json!({"action": "move", "preset": key, "group": source_group, "to": destination_group, "index": index}))
@@ -311,6 +311,10 @@ pub(crate) fn gradients_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
                 state.set_selected_item("gradients", group, group_path, key);
                 run(app, "gradient.presets.select", json!({"preset": key}));
             }
+            // Match the former Gradients panel: dropping a preset on the canvas creates a new
+            // Gradient Fill layer (the engine chooses its layer placement). The pointer position
+            // is intentionally not passed to this command; unlike Shapes, gradients are not
+            // placed as geometry at the drop point.
             BrowserAction::Drop(key, _) => {
                 state.set_selected("gradients", key);
                 run(app, "gradient.presets.apply", json!({"preset": key}));
@@ -559,7 +563,7 @@ fn create_named_gradient(app: &mut PhotocraftApp, state: &mut crate::pickers::st
 
 /// Commands exposed by the Gradients panel's native PhotoCraft panel menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, craft::ui::contract::CommandSet)]
-#[command(prefix = "gradientPanel", scope = "app")]
+#[command(prefix = "gradientPanel")]
 enum GradientPanelCommand {
     #[command(label = "New Gradient Preset…")]
     NewPreset,

@@ -126,7 +126,13 @@ fn picker_merge_regression_wheel_scrolls_the_browser_viewport() {
     let before = last_group_headers(&h.ctx, PANEL).into_iter().find(|(name, _)| name == "Group 0").map(|(_, rect)| rect.top()).expect("first group header");
     let viewport = last_browser_rect(&h.ctx, PANEL).expect("browser viewport");
     h.event(Event::PointerMoved(viewport.center()));
-    h.event(Event::MouseWheel { unit: egui::MouseWheelUnit::Point, source: egui::MouseWheelSource::Unknown, delta: vec2(0.0, -180.0), phase: egui::TouchPhase::Move, modifiers: Modifiers::NONE });
+    h.event(Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        source: egui::MouseWheelSource::Unknown,
+        delta: vec2(0.0, -180.0),
+        phase: egui::TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+    });
     h.run_steps(3);
     let after = last_group_headers(&h.ctx, PANEL)
         .into_iter()
@@ -134,7 +140,10 @@ fn picker_merge_regression_wheel_scrolls_the_browser_viewport() {
         .map(|(_, rect)| rect.top())
         .expect("first group header after scrolling");
     assert!(after < before - 20.0, "wheel input should move browser content upward: before={before:.1}, after={after:.1}");
-    assert!(h.state().0.browser_selection.get(PANEL).is_none_or(|selection| selection.is_empty()), "wheel scrolling must not select a card or clear/replace the current selection");
+    assert!(
+        h.state().0.browser_selection.get(PANEL).is_none_or(|selection| selection.is_empty()),
+        "wheel scrolling must not select a card or clear/replace the current selection"
+    );
     assert!(h.state().1.iter().all(|action| !matches!(action, BrowserAction::SelectItem { .. })), "wheel scrolling must not emit item-selection actions");
 }
 
@@ -146,7 +155,13 @@ fn picker_merge_regression_group_headers_remain_clickable_after_wheel_scrolling(
     let mut h = harness(groups, vec2(360.0, 240.0));
     let viewport = last_browser_rect(&h.ctx, PANEL).expect("browser viewport");
     h.event(Event::PointerMoved(viewport.center()));
-    h.event(Event::MouseWheel { unit: egui::MouseWheelUnit::Point, source: egui::MouseWheelSource::Unknown, delta: vec2(0.0, -260.0), phase: egui::TouchPhase::Move, modifiers: Modifiers::NONE });
+    h.event(Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        source: egui::MouseWheelSource::Unknown,
+        delta: vec2(0.0, -260.0),
+        phase: egui::TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+    });
     h.run_steps(3);
 
     let (name, header) = last_group_headers(&h.ctx, PANEL)
@@ -176,7 +191,11 @@ fn picker_merge_regression_scrollbar_track_remains_interactive() {
     h.run_steps(1);
     h.event(Event::PointerButton { pos: point, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
     h.run_steps(3);
-    let after = last_group_headers(&h.ctx, PANEL).into_iter().find(|(name, _)| name == "Group 0").map(|(_, rect)| rect.top()).expect("first group header after scrollbar interaction");
+    let after = last_group_headers(&h.ctx, PANEL)
+        .into_iter()
+        .find(|(name, _)| name == "Group 0")
+        .map(|(_, rect)| rect.top())
+        .expect("first group header after scrollbar interaction");
     assert!(after < before - 20.0, "clicking the scrollbar track should move the browser content: before={before:.1}, after={after:.1}");
 }
 

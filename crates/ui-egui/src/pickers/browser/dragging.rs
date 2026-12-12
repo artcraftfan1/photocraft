@@ -481,6 +481,36 @@ pub(crate) fn canvas_drop_target(pointer: Pos2, item: Rect, canvas: Rect, browse
     !item.contains(pointer) && !browser.contains(pointer) && canvas.contains(pointer)
 }
 
+/// Resolve an application drop from the browser's global egui drag payload. A source card's
+/// Response is not a reliable release owner once the pointer has crossed into another DockGroup;
+/// the payload is the stable gesture identity and survives that change of hovered surface.
+pub(super) fn take_canvas_drop(
+    ctx: &egui::Context,
+    panel: &str,
+    canvas: Rect,
+    browser: Rect,
+    identities: &std::collections::BTreeMap<PickerId, PickerNodeIdentity>,
+) -> Option<(String, Pos2)> {
+    let pointer = ctx.pointer_interact_pos()?;
+    if !ctx.input(|input| input.pointer.any_released()) || !canvas_drop_target(pointer, Rect::NOTHING, canvas, browser) {
+        return None;
+    }
+    let belongs_to_panel = egui::DragAndDrop::payload::<AssetDrag>(ctx).is_some_and(|payload| match payload.as_ref() {
+        AssetDrag::Preset { scope, .. } | AssetDrag::CanonicalGroup { scope, .. } => scope == panel,
+    });
+    if !belongs_to_panel {
+        return None;
+    }
+    let drag = asset_browser_take_release(ctx)?;
+    let source = source_node_for_drag(&drag, panel, identities)?;
+    match drag {
+        AssetDrag::Preset { key, .. } if matches!(identities.get(&source), Some(PickerNodeIdentity::Item { key: source_key, .. } | PickerNodeIdentity::FolderItem { key: source_key, .. }) if source_key == &key) => {
+            Some((key, pointer))
+        }
+        AssetDrag::Preset { .. } | AssetDrag::CanonicalGroup { .. } => None,
+    }
+}
+
 /// Mutable drag/drop data collected during layout and consumed in the frame's ordered resolution tail.
 #[derive(Default)]
 pub(super) struct BrowserDragState {

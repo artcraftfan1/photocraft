@@ -1297,7 +1297,8 @@ fn picker_merge_regression_browser_reaches_the_dock_body_edge() {
     let inset = browser.left() - group.left();
     assert!(inset <= 1.0, "the browser should start within 1 px of the dock group edge, got {inset:.1}px (group={group:?}, browser={browser:?})");
     assert!(browser.right() <= group.right() + 1.0, "the browser must stay inside the group and leave room for its scrollbar: {browser:?}, {group:?}");
-    assert!((search.left() - browser.left()).abs() <= 1.0, "the search row and browser viewport share the same left edge: search={search:?}, browser={browser:?}");
+    let search_inset = search.left() - browser.left();
+    assert!((3.0..=5.0).contains(&search_inset), "the search row keeps its 4 px control inset while the browser remains edge-to-edge: search={search:?}, browser={browser:?}, inset={search_inset:.1}px");
     let scrollbar_gutter = search.right() - browser.right();
     assert!((4.0..=24.0).contains(&scrollbar_gutter), "the browser keeps the ScrollArea scrollbar gutter without adding a second body inset: search={search:?}, browser={browser:?}, gutter={scrollbar_gutter:.1}px");
 }
@@ -1317,6 +1318,7 @@ fn picker_merge_regression_search_keeps_focus_and_swallows_tool_letters() {
     search.click();
     h.run_steps(2);
     assert!(WindowHost::of(&h.ctx).typing(), "the focused search field must claim typing");
+    assert!(crate::pickers::search::picker_search_focused(&h.ctx), "the shared picker search identity must be recognized before the next panel body is painted");
 
     let key = |key, pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
     h.input_mut().events.extend([

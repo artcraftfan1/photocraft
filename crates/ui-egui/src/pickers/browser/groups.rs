@@ -26,10 +26,18 @@ pub(crate) fn group_open(st: &PresetUi, panel: &str, name: &str) -> bool {
 
 /// Shared collapsible group row. The caller owns toggle state and context actions.
 pub(crate) fn header(ui: &mut egui::Ui, name: &str, open: bool, depth: usize, height: f32, selected: bool) -> (Rect, egui::Response) {
-    let (allocated_rect, allocated) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    let (_id, allocated_rect) = ui.allocate_space(vec2(ui.available_width(), height));
     let rect = Rect::from_min_max(pos2(ui.clip_rect().left(), allocated_rect.top()), pos2(allocated_rect.right(), allocated_rect.bottom()));
-    let response = ui.interact(inset_row_rect(rect, depth), allocated.id, Sense::click_and_drag());
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    // Reserve layout space without registering a widget, then register exactly one interactive
+    // hit target. The former hover allocation + second interaction registered the same ID twice.
+    let response = ui.interact(rect, _id, Sense::click_and_drag());
+    if response.hovered() {
+        craft::ui::runtime::cursor::request(
+            ui.ctx(),
+            craft::behavior::Cursor::System(craft::behavior::CursorIcon::PointingHand),
+            if response.dragged() { craft::behavior::CursorPriority::Drag } else { craft::behavior::CursorPriority::Hover },
+        );
+    }
     paint_with_selection(ui, rect, open, name, depth, false, selected);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
     (rect, response)
@@ -44,10 +52,17 @@ pub(crate) fn nested_header(
     parent_depth: usize,
     selected: bool,
 ) -> (Rect, egui::Response, egui::Response, usize) {
-    let (allocated_rect, allocated) = ui.allocate_exact_size(vec2(ui.available_width(), GROUP_HEADER_HEIGHT), Sense::hover());
+    let (id, allocated_rect) = ui.allocate_space(vec2(ui.available_width(), GROUP_HEADER_HEIGHT));
     let rect = Rect::from_min_max(pos2(ui.clip_rect().left(), allocated_rect.top()), pos2(allocated_rect.right(), allocated_rect.bottom()));
     let row_depth = group_depth + 1 + parent_depth;
-    let response = ui.interact(inset_row_rect(rect, row_depth), allocated.id, Sense::click_and_drag());
+    let response = ui.interact(rect, id, Sense::click_and_drag());
+    if response.hovered() {
+        craft::ui::runtime::cursor::request(
+            ui.ctx(),
+            craft::behavior::Cursor::System(craft::behavior::CursorIcon::PointingHand),
+            if response.dragged() { craft::behavior::CursorPriority::Drag } else { craft::behavior::CursorPriority::Hover },
+        );
+    }
     let nested_header_rect = inset_row_rect(rect, row_depth);
     let disclosure_rect =
         Rect::from_min_max(nested_header_rect.min, pos2((nested_header_rect.left() + 18.0).min(nested_header_rect.right()), nested_header_rect.bottom()));
@@ -69,7 +84,7 @@ fn paint_with_selection(ui: &mut egui::Ui, rect: Rect, open: bool, name: &str, d
         name,
         depth,
         if selected { tokens.picker_selection() } else { colors.background },
-        colors.foreground,
+        egui::Color32::WHITE,
         tokens.card_border,
     );
 }
@@ -81,7 +96,7 @@ pub(crate) fn paint_with_opacity(ui: &mut egui::Ui, rect: Rect, open: bool, name
         if tokens.dark() { (DARK_SURFACE_CONTRAST, DARK_TEXT_CONTRAST) } else { (LIGHT_SURFACE_CONTRAST, LIGHT_TEXT_CONTRAST) };
     let colors = crate::color_utils::contrasting_surface_colors(tokens.card, tokens.dark(), surface_contrast, text_contrast);
     let with_opacity = |color| crate::color_utils::with_opacity(color, opacity);
-    paint_header_contents(ui, rect, open, name, depth, with_opacity(colors.background), with_opacity(colors.foreground), with_opacity(tokens.card_border));
+    paint_header_contents(ui, rect, open, name, depth, with_opacity(colors.background), with_opacity(egui::Color32::WHITE), with_opacity(tokens.card_border));
 }
 
 #[allow(clippy::too_many_arguments)] // Header paint inputs are independent visual properties.
@@ -114,11 +129,11 @@ fn paint_header_contents(
     );
     crate::pickers::ui_helpers::paint_icon(
         ui,
-        Rect::from_center_size(pos2(content_left + 23.0, rect.center().y), vec2(12.0, 12.0)),
+        Rect::from_center_size(pos2(content_left + 25.0, rect.center().y), vec2(12.0, 12.0)),
         if open { "folder_open" } else { "folder" },
         foreground,
     );
-    ui.painter().text(pos2(content_left + 38.0, rect.center().y), Align2::LEFT_CENTER, name, egui::FontId::proportional(11.5), foreground);
+    ui.painter().text(pos2(content_left + 41.0, rect.center().y), Align2::LEFT_CENTER, name, egui::FontId::proportional(11.5), foreground);
 }
 
 pub(crate) fn row_indent(depth: usize) -> f32 {
@@ -163,6 +178,3 @@ mod tests {
         }
     }
 }
-
-
-

@@ -745,14 +745,16 @@ pub(crate) fn run_fired(app: &mut PhotocraftApp, ctx: &egui::Context, fired: &[F
     // runtime can still resolve an application chord in the same pass, so do not dispatch those
     // key-originated commands underneath the focused editor. Non-key commands (menu and widget
     // activations) remain unaffected.
-    let text_edit_focused = ctx.text_edit_focused();
+    let text_edit_focused = ctx.text_edit_focused()
+        || craft::ui::runtime::windows::WindowHost::of(ctx).typing()
+        || crate::pickers::search::picker_search_focused(ctx);
     // A fired command is a command run, as `menus::invoke` counts one: many of these (the opacity and blend keys, the
     // Artboard, Slice and panel commands) change what a settled region shows without going through `invoke`. A key's
     // repeats change only what has a revision or a tool option (brush size, a nudge, a mode step), so a held key
     // doesn't run every region at the repeat rate.
     // A view command (the canvas runs it) changes only what the view's regions hold in their versions.
     let counts = |f: &&Fired| {
-        !(text_edit_focused && f.source == FireSource::Key)
+        !(text_edit_focused && matches!(f.source, FireSource::Key | FireSource::Keytip))
             && bridge_of(&f.command).is_none_or(|(id, _)| !crate::panels::region_versions::changes_only_the_view(app, id))
     };
     if fired.iter().filter(|f| f.target.is_none() && f.phase != FirePhase::Repeat).any(|f| counts(&f)) {
@@ -760,7 +762,7 @@ pub(crate) fn run_fired(app: &mut PhotocraftApp, ctx: &egui::Context, fired: &[F
         ctx.request_repaint();
     }
     for f in fired {
-        if text_edit_focused && f.source == FireSource::Key {
+        if text_edit_focused && matches!(f.source, FireSource::Key | FireSource::Keytip) {
             continue;
         }
         if f.target.is_some() || held_by_perspective_crop(app, f) {
@@ -829,6 +831,12 @@ fn brush_tip_step(id: &str) -> bool {
 /// brush-tip step key until that key is released, another key is pressed, focus leaves the window or the tool
 /// stops being a brush. The runtime still decides whether focus, a dialog, or a conflicting binding gets the key.
 pub(crate) fn brush_shortcut_repeats(app: &mut PhotocraftApp, input: &egui::RawInput) -> bool {
+    // This hook runs before the UI pass. A focused picker search owns its text keys just like any
+    // other editor; never arm brush-key repeats from the same raw input batch.
+    if crate::pickers::search::picker_search_focused(&app.ctx) || app.ctx.text_edit_focused() {
+        app.framework.brush_step_held = None;
+        return false;
+    }
     if !app.ui.tool.is_brushlike() {
         app.framework.brush_step_held = None;
         return false;

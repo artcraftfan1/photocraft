@@ -338,7 +338,14 @@ impl eframe::App for PhotocraftApp {
         native_menu::poll(self, ctx);
         // Arrows on Layers panel rows a click focused move the layers, as on the canvas.
         crate::panels::layers_arrows_to_tool(self, ctx, raw_input);
-        shortcuts::clipboard_keys(ctx, ctx.text_edit_focused() || self.ui.text_edit.is_some(), raw_input);
+        shortcuts::clipboard_keys(
+            ctx,
+            ctx.text_edit_focused()
+                || craft::ui::runtime::windows::WindowHost::of(ctx).typing()
+                || crate::pickers::search::picker_search_focused(ctx)
+                || self.ui.text_edit.is_some(),
+            raw_input,
+        );
         #[cfg(not(target_arch = "wasm32"))]
         self.withdraw_stale_input(ctx);
         // The pen's barrel button is the right button (Windows Ink drops it; pen_barrel.rs).

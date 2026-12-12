@@ -61,12 +61,18 @@ pub(crate) struct CustomShellOptions<'a> {
 pub(crate) fn picker_shell(ui: &mut egui::Ui, st: &mut PresetUi, adapter: &mut BrowserAdapter<'_>, mut shell: ShellOptions<'_>) -> Vec<BrowserAction> {
     let panel = adapter.panel.to_string();
     let shell_top = ui.cursor().min.y;
+    // Keep a consistent breathing space at the top of every picker, including panels whose
+    // search control is hidden or which provide their own header content.
+    ui.add_space(10.0);
     let mut events = shell_controls(ui, &mut shell);
-    crate::pickers::search::show_search_bar(ui, st, &panel);
+    // The browser intentionally reaches the dock body's edge, but the controls above it retain
+    // the regular panel inset. Keep that spacing local to the controls rather than changing the
+    // dock's host-body contract (which also governs focus and pointer ownership).
+    with_horizontal_inset(ui, 4.0, |ui| crate::pickers::search::show_search_bar(ui, st, &panel));
 
     events.extend(if st.recents_visible(&panel) {
         let recent_options = crate::pickers::recents_bar::Options::for_panel(&panel);
-        crate::pickers::recents_bar::show(ui, st, adapter, recent_options)
+        with_horizontal_inset(ui, 7.0, |ui| crate::pickers::recents_bar::show(ui, st, adapter, recent_options))
     } else {
         Vec::new()
     });
@@ -145,6 +151,23 @@ pub(crate) fn picker_shell(ui: &mut egui::Ui, st: &mut PresetUi, adapter: &mut B
     events
 }
 
+/// Lay out a single control row inside a small horizontal inset without narrowing the browser
+/// viewport that follows it.
+pub(super) fn with_horizontal_inset<R>(ui: &mut egui::Ui, inset: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.horizontal(|ui| {
+        ui.add_space(inset);
+        // Constrain the actual child max-rect, rather than only changing its requested width.
+        // This matters for recents_bar, which allocates an exact-width strip from available_width.
+        let available = ui.available_rect_before_wrap();
+        let content_rect = egui::Rect::from_min_max(available.min, egui::pos2((available.right() - inset).max(available.left()), available.bottom()));
+        let layout = ui.layout().clone();
+        let result = ui.scope_builder(egui::UiBuilder::new().max_rect(content_rect).layout(layout), add).inner;
+        ui.add_space(inset);
+        result
+    })
+    .inner
+}
+
 /// Shared shell layout for consumers with a specialised browser renderer.
 #[cfg(test)]
 pub(crate) fn picker_shell_custom<R>(
@@ -154,6 +177,7 @@ pub(crate) fn picker_shell_custom<R>(
     draw_browser: impl FnOnce(&mut egui::Ui, f32) -> R,
 ) -> R {
     let controls_top = ui.cursor().min.y;
+    ui.add_space(10.0);
     shell_controls_custom(ui, &mut shell);
     let controls_h = (ui.cursor().min.y - controls_top).max(0.0);
     let footer_h = shell.footer.as_ref().map_or(0.0, |(_, h)| *h + 4.0);
@@ -387,11 +411,12 @@ mod display_menu_tests {
     fn standard_picker_shell_does_not_render_a_picker_local_menu_trigger() {
         use super::{ShellOptions, shell_controls};
 
-        let mut harness = Harness::builder()
-            .with_size(vec2(420.0, 260.0))
-            .build_ui_state(|ui, _state: &mut PresetUi| {
+        let mut harness = Harness::builder().with_size(vec2(420.0, 260.0)).build_ui_state(
+            |ui, _state: &mut PresetUi| {
                 shell_controls(ui, &mut ShellOptions::default());
-            }, PresetUi::default());
+            },
+            PresetUi::default(),
+        );
         crate::PhotocraftApp::setup_context(&harness.ctx, crate::theme::AppTheme::pro_medium());
         harness.run_steps(2);
         assert!(harness.query_by_label("Panel menu").is_none(), "the containing panel owns the only menu trigger");
@@ -537,5 +562,3 @@ mod display_menu_tests {
         }
     }
 }
-
-

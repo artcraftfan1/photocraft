@@ -17,6 +17,3 @@ mod group_drag_tests;
 
 #[path = "nested_item_drop_tests.rs"]
 mod nested_item_drop_tests;
-
-
-

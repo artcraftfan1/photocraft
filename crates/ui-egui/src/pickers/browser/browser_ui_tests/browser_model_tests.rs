@@ -668,6 +668,3 @@ mod filter_projection_tests {
         assert_eq!(segment_summary(&segments, &groups).iter().map(|(name, _, _)| name.as_str()).collect::<Vec<_>>(), ["A", "B"]);
     }
 }
-
-
-

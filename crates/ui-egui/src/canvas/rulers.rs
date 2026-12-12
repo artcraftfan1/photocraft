@@ -21,6 +21,13 @@ use crate::guide_select;
 use crate::prefs::unit_kind;
 use crate::state::Tool;
 
+/// The canvas area inside the ruler strips, using the same themed thickness as the canvas.
+pub(crate) fn content_rect(ui: &egui::Ui, full: egui::Rect) -> egui::Rect {
+    let env = craft::ui::runtime::env::Env::of(ui);
+    let style = craft::ui::style::StyleCx::of_env(ui.ctx(), &env);
+    craft::ui::canvas::Rulers::content_rect(&style, full)
+}
+
 /// Every length unit, in the Preferences › Units & Rulers order.
 const UNITS: [Unit; 7] = [Unit::Pixels, Unit::Inches, Unit::Centimeters, Unit::Millimeters, Unit::Points, Unit::Picas, Unit::Percent];
 

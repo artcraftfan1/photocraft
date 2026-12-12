@@ -383,6 +383,3 @@ fn earlier_unrelated_browser_does_not_consume_another_browsers_release_payload()
         "the target browser must receive and commit the release after the unrelated browser has resolved first"
     );
 }
-
-
-

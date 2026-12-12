@@ -1,6 +1,7 @@
 //! Shared recently-picked strip for every asset picker using the standard shell.
 
 use crate::pickers::browser::asset_browser::{BrowserAction, BrowserAdapter, GroupView, ItemPaintState};
+use crate::pickers::browser::browser_interaction::{AssetDrag, asset_browser_take_release};
 use crate::pickers::state::{PresetUi, RecentPickerItem};
 use egui::{Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2};
 
@@ -30,10 +31,7 @@ fn released_on_origin(origin: Rect, release: Option<egui::Pos2>) -> bool {
     release.is_some_and(|position| origin.contains(position))
 }
 
-fn canvas_drop_action(panel: &str, canvas: Rect, release: Option<egui::Pos2>, item: &RecentPickerItem) -> Option<BrowserAction> {
-    if panel != "shapes" {
-        return None;
-    }
+fn canvas_drop_action(canvas: Rect, release: Option<egui::Pos2>, item: &RecentPickerItem) -> Option<BrowserAction> {
     release.filter(|pointer| canvas.contains(*pointer)).map(|pointer| BrowserAction::Drop(item.key.clone(), pointer))
 }
 
@@ -127,18 +125,26 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut PresetUi, adapter: &mut Browse
             ItemPaintState::Recent,
         );
         let response = ui.interact(rect, ui.id().with(("recent-picker-item", panel, index)), Sense::click_and_drag());
-        let cursor = if response.is_pointer_button_down_on() {
-            Some(egui::CursorIcon::Grabbing)
-        } else if panel == "gradients" {
-            Some(egui::CursorIcon::PointingHand)
-        } else {
-            None
-        };
-        let response = if let Some(cursor) = cursor { response.on_hover_cursor(cursor) } else { response };
+        if response.is_pointer_button_down_on() {
+            craft::ui::runtime::cursor::request(
+                ui.ctx(),
+                craft::behavior::Cursor::System(craft::behavior::CursorIcon::Grabbing),
+                craft::behavior::CursorPriority::Drag,
+            );
+        } else if panel == "gradients" && response.hovered() {
+            craft::ui::runtime::cursor::request(
+                ui.ctx(),
+                craft::behavior::Cursor::System(craft::behavior::CursorIcon::PointingHand),
+                craft::behavior::CursorPriority::Hover,
+            );
+        }
         if response.clicked() {
             events.push(BrowserAction::SelectItem { group: identity.group.clone(), group_path: identity.group_path.clone(), key: identity.key.clone() });
         }
-        if response.dragged() {
+        if response.drag_started_by(egui::PointerButton::Primary) {
+            response.dnd_set_drag_payload(AssetDrag::Preset { scope: panel.to_owned(), key: identity.key.clone(), node_id: None, selection: Vec::new() });
+        }
+        if response.dragged_by(egui::PointerButton::Primary) {
             dragged = Some((index, rect));
         }
         if response.drag_stopped() {
@@ -153,10 +159,21 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut PresetUi, adapter: &mut Browse
         if let Some(item) = recent.get(index) {
             ui.ctx().data_mut(|data| data.insert_temp(drag_id, RecentDrag { item: item.clone(), origin: rect, grab_offset }));
         }
-        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        craft::ui::runtime::cursor::request(
+            ui.ctx(),
+            craft::behavior::Cursor::System(craft::behavior::CursorIcon::Grabbing),
+            craft::behavior::CursorPriority::Drag,
+        );
     }
 
     let active_drag = ui.ctx().data(|data| data.get_temp::<RecentDrag>(drag_id));
+    if active_drag.is_some() && ui.ctx().input(|input| input.pointer.primary_down()) {
+        craft::ui::runtime::cursor::request(
+            ui.ctx(),
+            craft::behavior::Cursor::System(craft::behavior::CursorIcon::Grabbing),
+            craft::behavior::CursorPriority::Drag,
+        );
+    }
     if let Some(drag) = active_drag
         && let Some(pointer) = ui.ctx().pointer_interact_pos()
     {
@@ -172,20 +189,20 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut PresetUi, adapter: &mut Browse
                 .then(|| group.items.iter().position(|item| item.key == drag.item.key && item.group_path == drag.item.group_path).map(|ii| (gi, ii)))
                 .flatten()
         }) {
-            // Paint on a foreground layer with the full app content clip. The strip's parent
+            // Paint on a tooltip layer with the full app content clip. The strip's parent
             // panel may be narrow or scroll-clipped, but the drag preview must remain visible
             // anywhere inside the PhotoCraft window.
-            let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::new(("recent-picker-drag", panel, ui.layer_id())));
+            let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::new(("recent-picker-drag", panel, ui.layer_id())));
             let mut ghost_ui = egui::Ui::new(
                 ui.ctx().clone(),
                 egui::Id::new(("recent-picker-drag-ui", panel, ui.layer_id())),
                 egui::UiBuilder::new().layer_id(layer).max_rect(ghost),
             );
             ghost_ui.set_clip_rect(ui.ctx().content_rect());
-            ghost_ui.set_opacity(0.5);
+            ghost_ui.set_opacity(0.4);
             ghost_ui.painter().rect_filled(ghost, 0.0, tokens.card);
             (adapter.paint_item)(&ghost_ui, ghost.shrink(CARD_INSET), group_index, item_index, ItemPaintState::RecentDragGhost);
-            ghost_ui.painter().rect_stroke(ghost, 0.0, Stroke::new(1.0, tokens.card_border), StrokeKind::Inside);
+            ghost_ui.painter().rect_stroke(ghost, 0.0, Stroke::new(2.0, tokens.accent), StrokeKind::Middle);
         }
         if options.allow_arranging
             && let Some(source_index) = recent.iter().position(|item| item == &drag.item)
@@ -198,12 +215,21 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut PresetUi, adapter: &mut Browse
         }
     }
 
-    if let Some(from) = drag_finished {
+    // The source card's Response can stop reporting the gesture after the pointer crosses into
+    // another DockGroup. The captured recent identity remains the stable source in that case.
+    let release = ui.ctx().input(|input| input.pointer.interact_pos());
+    let active_drag = ui.ctx().data(|data| data.get_temp::<RecentDrag>(drag_id));
+    let released_drag = if ui.ctx().input(|input| input.pointer.button_released(egui::PointerButton::Primary)) { active_drag } else { None };
+    if let Some(drag) = released_drag {
+        let from = recent.iter().position(|item| item == &drag.item).or(drag_finished);
+        let Some(from) = from else {
+            ui.ctx().data_mut(|data| data.remove::<RecentDrag>(drag_id));
+            return events;
+        };
         // egui suppresses `clicked` once a click-and-drag response crosses the drag threshold.
         // Treat a drag released on the strip as a selection for non-arrangeable pickers. For
         // arrangeable pickers, returning to the source card or dropping into the final position
         // selects the dragged asset. The ghost is paint-only; use the actual release position.
-        let release = ui.ctx().input(|input| input.pointer.interact_pos());
         if let Some(pointer) = release.filter(|pointer| strip.contains(*pointer)) {
             let to = if options.allow_arranging {
                 let remaining: Vec<Rect> = card_rects.iter().enumerate().filter_map(|(index, rect)| (index != from).then_some(*rect)).collect();
@@ -221,8 +247,18 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut PresetUi, adapter: &mut Browse
                 state.reorder_recent_items(panel, from, to);
             }
         } else if let Some(identity) = recent.get(from)
-            && let Some(action) = canvas_drop_action(panel, adapter.options.canvas, release, identity)
+            && let Some(action) = canvas_drop_action(adapter.options.canvas, release, identity)
         {
+            // Only consume this panel's recent-card payload. Browser card and group drags are
+            // handled later by the browser's canonical drop resolver.
+            let belongs_to_panel = egui::DragAndDrop::payload::<AssetDrag>(ui.ctx()).is_some_and(|payload| {
+                matches!(payload.as_ref(), AssetDrag::Preset { scope, key, node_id: None, .. } if scope == panel && key == &identity.key)
+            });
+            if belongs_to_panel {
+                let _ = asset_browser_take_release(ui.ctx());
+            }
+            // The captured RecentDrag is authoritative if the host temporarily took the payload;
+            // this path is only reached for a gesture that began on a recent miniature.
             events.push(action);
         }
         ui.ctx().data_mut(|data| data.remove::<RecentDrag>(drag_id));
@@ -266,16 +302,13 @@ mod tests {
     }
 
     #[test]
-    fn dragging_a_recent_shape_onto_the_canvas_emits_the_browser_placement_action() {
+    fn dragging_a_recent_preset_onto_the_canvas_emits_the_adapter_drop_action() {
         let item = crate::pickers::state::RecentPickerItem { group: "Shapes".into(), group_path: Vec::new(), key: "Heart".into() };
         let canvas = Rect::from_min_size(pos2(100.0, 80.0), vec2(400.0, 300.0));
         let pointer = pos2(240.0, 180.0);
 
-        assert!(
-            matches!(super::canvas_drop_action("shapes", canvas, Some(pointer), &item), Some(BrowserAction::Drop(key, position)) if key == "Heart" && position == pointer)
-        );
-        assert!(super::canvas_drop_action("patterns", canvas, Some(pointer), &item).is_none());
-        assert!(super::canvas_drop_action("shapes", canvas, Some(pos2(20.0, 20.0)), &item).is_none());
+        assert!(matches!(super::canvas_drop_action(canvas, Some(pointer), &item), Some(BrowserAction::Drop(key, position)) if key == "Heart" && position == pointer));
+        assert!(super::canvas_drop_action(canvas, Some(pos2(20.0, 20.0)), &item).is_none());
     }
 
     #[test]

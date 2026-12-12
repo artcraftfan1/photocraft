@@ -6,6 +6,10 @@ use crate::pickers::browser::labels::{PickerAction, PickerAsset, label};
 use crate::pickers::browser::projection::{GroupView, ItemView};
 use crate::pickers::state::PresetUi;
 
+fn focused_search_widget_key() -> egui::Id {
+    egui::Id::new("photocraft-picker-search-focused-widget")
+}
+
 /// Return the normalized query used by the shared browser for one picker panel.
 pub(crate) fn query(state: &PresetUi, panel: &str) -> String {
     state.search.get(panel).map(|query| query.trim().to_lowercase()).unwrap_or_default()
@@ -22,6 +26,11 @@ pub(crate) fn show_search_bar(ui: &mut egui::Ui, state: &mut PresetUi, panel: &s
         let asset = PickerAsset::from_kind(kind);
         let hint = label(PickerAction::Search, asset);
         ui.horizontal(|ui| {
+            // Keep the search glyph as a separate widget, as it was on the original picker
+            // branch. Putting it inside the TextEdit hint makes it disappear once text is entered
+            // and also changes the field's left edge.
+            let (icon_rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+            crate::pickers::ui_helpers::paint_icon(ui, icon_rect, "search", egui::Color32::WHITE);
             let search_id = search_widget_id(ui, panel);
             let focused = ui.memory(|memory| memory.has_focus(search_id));
             let hint_color = tokens.text_faint.linear_multiply(hint_opacity(focused, query.is_empty()));
@@ -29,15 +38,40 @@ pub(crate) fn show_search_bar(ui: &mut egui::Ui, state: &mut PresetUi, panel: &s
             let mut style = (**ui.style()).clone();
             style.visuals.weak_text_color = Some(hint_color);
             ui.set_style(style);
+            // Preserve the active theme's TextEdit frame while shaving one point from each
+            // vertical inner margin. egui 0.37 moved this padding from Spacing into the widget
+            // frame, so adjust the themed frame rather than a removed global spacing field.
+            let mut text_edit_frame = ui
+                .widget_style::<egui::widget_style::TextEditStyle>(search_id, &egui::class::Classes::default())
+                .atom_layout
+                .frame;
+            text_edit_frame.inner_margin.top = text_edit_frame.inner_margin.top.saturating_sub(1);
+            text_edit_frame.inner_margin.bottom = text_edit_frame.inner_margin.bottom.saturating_sub(1);
             let response = ui.add(
-                egui::TextEdit::singleline(query).id(search_id).desired_width(ui.available_width()).hint_text(egui::RichText::new(hint.as_ref()).italics()),
+                egui::TextEdit::singleline(query)
+                    .id(search_id)
+                    .frame(text_edit_frame)
+                    .desired_width(ui.available_width())
+                    .hint_text(egui::RichText::new(hint.as_ref()).italics()),
             );
+            if response.has_focus() {
+                // Use the response's actual widget id. TextEdit may wrap its id internally, and
+                // shortcut dispatch runs before the next panel body is painted.
+                ui.ctx().data_mut(|data| data.insert_temp(focused_search_widget_key(), response.id));
+            }
             ui.set_style((*original_style).clone());
             if response.has_focus() {
                 ui.painter().rect_stroke(response.rect, tokens.radius_sm, egui::Stroke::new(1.0, tokens.accent_border), egui::StrokeKind::Inside);
             }
         });
     }
+}
+
+/// Whether one of the shared picker search editors still owns egui focus. This is a fallback for
+/// command dispatch in the host frame, which runs before the next panel body is painted.
+pub(crate) fn picker_search_focused(ctx: &egui::Context) -> bool {
+    let focused = ctx.memory(|memory| memory.focused());
+    focused.is_some_and(|focused| ctx.data(|data| data.get_temp::<egui::Id>(focused_search_widget_key())) == Some(focused))
 }
 
 fn search_widget_id(ui: &egui::Ui, panel: &str) -> egui::Id {
@@ -141,15 +175,10 @@ mod tests {
         );
         crate::PhotocraftApp::setup_context(&harness.ctx, crate::theme::AppTheme::pro_medium());
         harness.run_steps(3);
-        let popup_search = harness
-            .query_all_by_role(egui::accesskit::Role::TextInput)
-            .find(|node| node.rect().center().y > 100.0)
-            .expect("floating search field");
-        let docked_search_rect = harness
-            .query_all_by_role(egui::accesskit::Role::TextInput)
-            .find(|node| node.rect().center().y <= 100.0)
-            .expect("docked search field")
-            .rect();
+        let popup_search =
+            harness.query_all_by_role(egui::accesskit::Role::TextInput).find(|node| node.rect().center().y > 100.0).expect("floating search field");
+        let docked_search_rect =
+            harness.query_all_by_role(egui::accesskit::Role::TextInput).find(|node| node.rect().center().y <= 100.0).expect("docked search field").rect();
         popup_search.click();
         harness.run_steps(2);
         assert!(
@@ -238,5 +267,3 @@ mod tests {
         assert_eq!(groups_visible_for_query(&groups, &parents, "target"), ["Root".to_owned(), "Child".to_owned(), "Grandchild".to_owned()].into());
     }
 }
-
-

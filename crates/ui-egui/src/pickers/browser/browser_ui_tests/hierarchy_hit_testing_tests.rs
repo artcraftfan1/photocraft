@@ -374,6 +374,3 @@ fn actual_group_collapse_hides_descendants_and_reopening_restores_the_same_nodes
     h.run_steps(2);
     assert!(h.query_all_by_label("B card 1").next().is_some());
 }
-
-
-

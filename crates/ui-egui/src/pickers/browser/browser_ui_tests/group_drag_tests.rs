@@ -384,6 +384,3 @@ fn actual_group_drag_onto_a_list_row_uses_the_rows_vertical_insertion_edge() {
         assert_eq!(h.state().0.layout.hierarchy_order[PANEL]["A"], expected_order, "list after={after}");
     }
 }
-
-
-
