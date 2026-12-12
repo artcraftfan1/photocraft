@@ -415,6 +415,10 @@ pub struct UiState {
     /// Preset panels (Gradients, Patterns, Styles, Shapes, Tool Presets, Clone Source).
     #[serde(default)]
     pub presets_ui: crate::preset_panels::PresetUi,
+    /// The Gradients panel's shared-browser state. Kept separate while the other preset panels
+    /// continue using the main application's existing browser and state model.
+    #[serde(default)]
+    pub gradient_browser: crate::pickers::state::PresetUi,
     /// Character/Paragraph Styles, Glyphs and Check Spelling (see `type_panels_ui`).
     #[serde(default)]
     pub type_panels: crate::type_panels_ui::TypePanelsUi,
@@ -634,6 +638,7 @@ impl Default for UiState {
             layer_comp_selected: None,
             layer_comp_selected_doc: None,
             presets_ui: Default::default(),
+            gradient_browser: Default::default(),
             type_panels: Default::default(),
             find_replace: Default::default(),
             font_filters: Default::default(),

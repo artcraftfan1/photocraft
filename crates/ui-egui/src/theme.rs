@@ -306,6 +306,11 @@ pub struct Tokens {
 }
 
 impl Tokens {
+    /// Selection tint used by the shared asset-browser group headers.
+    pub(crate) fn picker_selection(self) -> Color32 {
+        Color32::from_rgb(80, 102, 124)
+    }
+
     /// The tokens PhotoCraft draws a suite theme with when it has no palette for it: craft-theme's
     /// resolved colours and radii, in the Studio layout.
     fn from_resolved(t: &craft::theme::Tokens, dark: bool) -> Self {

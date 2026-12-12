@@ -119,7 +119,12 @@ pub(crate) static PANELS: &[PanelEntry] = &[
         run: super::swatches_ui::run_fired,
         ..panel("swatches", || tl!("Swatches").to_string(), "swatch_book", LEAST, super::swatches_ui::panel)
     },
-    panel("gradients", || tl!("Gradients").to_string(), "blend", LEAST, super::preset_panels::gradients_panel),
+    PanelEntry {
+        rows: crate::pickers::adapters::gradients::panel_rows,
+        states: crate::pickers::adapters::gradients::source_states,
+        run: crate::pickers::adapters::gradients::run_fired,
+        ..panel("gradients", || tl!("Gradients").to_string(), "blend", LEAST, crate::pickers::adapters::gradients::gradients_panel)
+    },
     panel("patterns", || tl!("Patterns").to_string(), "grid", LEAST, super::preset_panels::patterns_panel),
     PanelEntry {
         heights: Some(PROPERTIES_HEIGHTS),

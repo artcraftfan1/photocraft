@@ -188,7 +188,11 @@ pub(crate) fn panel(app: &PhotocraftApp, id: &str) -> u64 {
         "character" => version(app, (colours(app), type_defaults(app), text_target(app), crate::type_tool::families_key())),
         "paragraph" => version(app, (type_defaults(app), text_target(app))),
         "glyphs" => version(app, (text_target(app), crate::type_tool::families_key())),
-        "color" | "swatches" | "gradients" | "gradientEditor" => version(app, colours(app)),
+        // The Gradients browser owns transient UI state (search text, selection, expansion, view
+        // mode and scroll-related layout). Include it so the memoized panel body is rebuilt when
+        // those controls change instead of replaying a stale frame and dropping focus/input.
+        "gradients" => version(app, (colours(app), serialized(&app.ui.gradient_browser))),
+        "color" | "swatches" | "gradientEditor" => version(app, colours(app)),
         _ => version(app, ()),
     }
 }

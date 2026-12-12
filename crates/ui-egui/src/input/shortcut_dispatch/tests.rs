@@ -14,7 +14,7 @@ use craft::ui::runtime::windows::WindowHost;
 use egui::accesskit::Role;
 use egui::{Key, Modifiers, PointerButton, Pos2, vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use photocraft_doc::LayerContent;
 use serde_json::json;
 
@@ -1274,4 +1274,165 @@ fn legacy_channel_keys_do_not_restore_a_shortcut_the_user_removed() {
     let fired = legacy_channel_fired(true, "rgb", json!({"channel.target.slot3": ""}), &["Cmd+1", "Cmd+2"]);
     assert!(!fired[0].iter().any(|id| id == "channel.target.slot3"), "slot 3 stays without a key: {:?}", fired[0]);
     assert_eq!(fired[1], ["channel.target.slot4"], "the other legacy keys still apply");
+}
+
+fn show_gradients_panel(h: &mut Harness<'_, Box<PhotocraftApp>>) {
+    crate::panel_docking::show_panel(h.state_mut(), "gradients", Some(true)).expect("Gradients panel opens");
+    h.run_steps(5);
+}
+
+/// The dock body must not add its regular inset around the shared browser: its own shell controls
+/// the search row and viewport geometry.
+#[test]
+fn picker_merge_regression_browser_reaches_the_dock_body_edge() {
+    let mut h = harness();
+    show_gradients_panel(&mut h);
+    let group = crate::panel_docking::probe::group_rect(&h, "gradients").expect("Gradients dock group");
+    let browser = crate::pickers::browser::asset_browser::last_browser_rect(&h.ctx, "gradients").expect("browser viewport");
+    let search = h
+        .query_all_by_role(Role::TextInput)
+        .find(|node| group.contains(node.rect().center()))
+        .expect("Gradients search field")
+        .rect();
+    let inset = browser.left() - group.left();
+    assert!(inset <= 1.0, "the browser should start within 1 px of the dock group edge, got {inset:.1}px (group={group:?}, browser={browser:?})");
+    assert!(browser.right() <= group.right() + 1.0, "the browser must stay inside the group and leave room for its scrollbar: {browser:?}, {group:?}");
+    assert!((search.left() - browser.left()).abs() <= 1.0, "the search row and browser viewport share the same left edge: search={search:?}, browser={browser:?}");
+    let scrollbar_gutter = search.right() - browser.right();
+    assert!((4.0..=24.0).contains(&scrollbar_gutter), "the browser keeps the ScrollArea scrollbar gutter without adding a second body inset: search={search:?}, browser={browser:?}, gutter={scrollbar_gutter:.1}px");
+}
+
+/// Typing into the picker search must remain egui text input, not fall through to PhotoCraft's
+/// single-letter tool shortcuts. Exercise the real app frame/input hooks rather than a standalone
+/// TextEdit harness.
+#[test]
+fn picker_merge_regression_search_keeps_focus_and_swallows_tool_letters() {
+    use craft::ui::runtime::windows::WindowHost;
+
+    let mut h = harness();
+    show_gradients_panel(&mut h);
+    h.state_mut().ui.tool = Tool::Move;
+    let group = crate::panel_docking::probe::group_rect(&h, "gradients").expect("Gradients dock group");
+    let search = h.query_all_by_role(Role::TextInput).find(|node| group.contains(node.rect().center())).expect("Gradients search field");
+    search.click();
+    h.run_steps(2);
+    assert!(WindowHost::of(&h.ctx).typing(), "the focused search field must claim typing");
+
+    let key = |key, pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+    h.input_mut().events.extend([
+        key(Key::B, true),
+        egui::Event::Text("b".into()),
+        key(Key::B, false),
+        key(Key::R, true),
+        egui::Event::Text("r".into()),
+        key(Key::R, false),
+    ]);
+    h.run_steps(3);
+
+    assert_eq!(h.state().ui.gradient_browser.search.get("gradients").map(String::as_str), Some("br"), "both characters reach the search query");
+    assert_eq!(h.state().ui.tool, Tool::Move, "B must not activate the Brush tool while searching");
+    assert!(WindowHost::of(&h.ctx).typing(), "typing focus remains on the search field after multiple characters");
+
+    set_dry_run(&h.ctx, true);
+    press(&mut h, "Cmd+Z");
+    assert!(logged(&h).is_empty(), "an application command must not be dispatched while the picker search owns text focus");
+    set_dry_run(&h.ctx, false);
+}
+
+/// The tab-level DockArea menu is the authoritative menu for Gradients. Its command states must
+/// resolve in the real menu, and a display command must reach the browser's own state.
+#[test]
+fn picker_merge_regression_tab_menu_commands_are_enabled_and_dispatched() {
+    use crate::pickers::state::PickerDisplayMode;
+
+    let mut h = harness();
+    show_gradients_panel(&mut h);
+    let group = crate::panel_docking::probe::group_rect(&h, "gradients").expect("Gradients dock group");
+    let panel_menu_buttons = h
+        .query_all_by_role(Role::Button)
+        .filter(|node| {
+            group.contains(node.rect().center())
+                && node.accesskit_node().label().is_some_and(|label| label.to_lowercase().contains("panel menu"))
+        })
+        .count();
+    assert_eq!(
+        panel_menu_buttons,
+        1,
+        "the tab-level DockArea owns the only Gradients panel menu; the picker body must not render a duplicate; matches={:?}",
+        h.query_all_by_role(Role::Button)
+            .filter(|node| {
+                group.contains(node.rect().center())
+                    && node.accesskit_node().label().is_some_and(|label| label.to_lowercase().contains("panel menu"))
+            })
+            .map(|node| (node.accesskit_node().label(), node.rect()))
+            .collect::<Vec<_>>()
+    );
+    let menu_button = h
+        .query_all_by_role(Role::Button)
+        .find(|node| {
+            group.contains(node.rect().center())
+                && node.accesskit_node().label().is_some_and(|label| label.to_lowercase().contains("panel menu"))
+        })
+        .expect("the tab-level Panel menu button");
+    menu_button.click();
+    h.run_steps(3);
+
+    let gradient_states = crate::pickers::adapters::gradients::source_states(h.state(), "gradients");
+    let state_diagnostics = gradient_states
+        .iter()
+        .map(|(command, state)| {
+            let published = h.state().framework.held_states.states.get(command).map(|state| state.is_enabled());
+            let resolved = craft::ui::runtime::commands::resolve(&h.ctx, command.clone()).enabled;
+            (command.id.clone(), state.is_enabled(), published, resolved)
+        })
+        .collect::<Vec<_>>();
+
+    for label in ["New Gradient Preset…", "New Group", "Text Only", "Small Thumbnail", "Large Thumbnail", "Small List", "Large List"] {
+        assert!(
+            !h.get_by_role_and_label(Role::MenuItem, label).accesskit_node().is_disabled(),
+            "{label} should be enabled in the tab-level menu; gradient source/published states={state_diagnostics:?}"
+        );
+    }
+    for label in ["Rename Selection…", "Delete Selection…", "Export Selected Gradients…"] {
+        assert!(h.get_by_role_and_label(Role::MenuItem, label).accesskit_node().is_disabled(), "{label} should require a selection");
+    }
+
+    h.state_mut().ui.gradient_browser.selected_group.insert("gradients".into(), "Basics".into());
+    h.run_steps(3);
+    for label in ["Rename Selection…", "Delete Selection…"] {
+        assert!(!h.get_by_role_and_label(Role::MenuItem, label).accesskit_node().is_disabled(), "{label} should become enabled when the browser selection changes");
+    }
+
+    h.get_by_role_and_label(Role::MenuItem, "Text Only").click();
+    h.run_steps(3);
+    assert_eq!(h.state().ui.gradient_browser.display_mode("gradients"), PickerDisplayMode::TextOnly, "the tab-level menu dispatches to gradient_browser state");
+
+    let menu_button = h
+        .query_all_by_role(Role::Button)
+        .find(|node| {
+            group.contains(node.rect().center())
+                && node.accesskit_node().label().is_some_and(|label| label.to_lowercase().contains("panel menu"))
+        })
+        .expect("the tab-level Panel menu button remains available");
+    menu_button.click();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::MenuItem, "Show Search Bar").click();
+    h.run_steps(3);
+    assert_eq!(h.state().ui.gradient_browser.search_visible.get("gradients"), Some(&false), "the tab-level menu dispatches search visibility to the shared browser state");
+}
+
+#[test]
+fn picker_merge_regression_swatches_tab_menu_remains_functional() {
+    let mut h = harness();
+    crate::panel_docking::show_panel(h.state_mut(), "swatches", Some(true)).expect("Swatches panel opens");
+    h.run_steps(5);
+    let menu_button = h
+        .query_all_by_role(Role::Button)
+        .find(|node| node.accesskit_node().label().is_some_and(|label| label.to_lowercase().contains("panel menu")))
+        .expect("the Swatches tab-level Panel menu button");
+    menu_button.click();
+    h.run_steps(3);
+    for label in ["New Swatch…", "New Swatch Group…", "Import Swatches…", "Replace Swatches…", "Reset Swatches"] {
+        assert!(h.query_by_label(label).is_some(), "the DockArea tab menu retains the Swatches action {label}");
+    }
 }

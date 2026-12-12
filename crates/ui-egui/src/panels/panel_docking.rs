@@ -292,6 +292,11 @@ fn spec(specs: &DockSpecs, panel: &str) -> PanelSpec {
     let label = specs.labels.iter().find(|(id, _)| id == panel).map_or_else(|| (entry.label)(), |(_, label)| label.clone());
     let least_width = if panel == "toolPresets" && specs.tool_presets_floating_alone { TOOL_PRESETS_FLOAT_WIDTH } else { entry.min[0] };
     let mut spec = PanelSpec::new(label).icon(IconSpec::svg(IconId::new(entry.icon))).limits(SizeLimits::at_least(egui::vec2(least_width, entry.min[1])));
+    if panel == "gradients" {
+        // The shared asset-browser shell owns its horizontal spacing and must meet the dock body
+        // edge; the dock's regular body inset otherwise adds a second layer of padding.
+        spec = spec.host_body();
+    }
     if let Some(heights) = entry.heights {
         spec = spec.heights(heights);
     }

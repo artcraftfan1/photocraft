@@ -741,17 +741,28 @@ pub(crate) fn record_chrome_toggles(ctx: &egui::Context, toggles: &[(egui::Viewp
 /// key repeat while a brush tool is active. Other commands run on the press.
 /// A framework command goes to [`crate::app::framework::run_command`], a PhotoCraft id to [`dispatch_as`].
 pub(crate) fn run_fired(app: &mut PhotocraftApp, ctx: &egui::Context, fired: &[Fired]) {
+    // egui-owned text edits (including picker search) read their keyboard input directly. The
+    // runtime can still resolve an application chord in the same pass, so do not dispatch those
+    // key-originated commands underneath the focused editor. Non-key commands (menu and widget
+    // activations) remain unaffected.
+    let text_edit_focused = ctx.text_edit_focused();
     // A fired command is a command run, as `menus::invoke` counts one: many of these (the opacity and blend keys, the
     // Artboard, Slice and panel commands) change what a settled region shows without going through `invoke`. A key's
     // repeats change only what has a revision or a tool option (brush size, a nudge, a mode step), so a held key
     // doesn't run every region at the repeat rate.
     // A view command (the canvas runs it) changes only what the view's regions hold in their versions.
-    let counts = |f: &&Fired| bridge_of(&f.command).is_none_or(|(id, _)| !crate::panels::region_versions::changes_only_the_view(app, id));
+    let counts = |f: &&Fired| {
+        !(text_edit_focused && f.source == FireSource::Key)
+            && bridge_of(&f.command).is_none_or(|(id, _)| !crate::panels::region_versions::changes_only_the_view(app, id))
+    };
     if fired.iter().filter(|f| f.target.is_none() && f.phase != FirePhase::Repeat).any(|f| counts(&f)) {
         app.commands_run += 1;
         ctx.request_repaint();
     }
     for f in fired {
+        if text_edit_focused && f.source == FireSource::Key {
+            continue;
+        }
         if f.target.is_some() || held_by_perspective_crop(app, f) {
             continue;
         }

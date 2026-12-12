@@ -3,6 +3,14 @@ xtask = "run -p xtask --"
 # Archive and doctest jobs do not need the framework's lockfile and translation checks.
 xtask-gate = "run --locked -p xtask --no-default-features -- ci"
 
+[build]
+# Keep the compiler cache enabled for this workspace, regardless of user-level Cargo config.
+rustc-wrapper = "sccache"
+
+[env]
+# Preserve Cargo's incremental builds; sccache will cache eligible non-incremental crates.
+SCCACHE_ALLOW_INCREMENTAL = "1"
+
 # wgpu's GL backend (glutin_wgl_sys) imports opengl32.dll, so every binary that links wgpu loads
 # it at start, and a process that has loaded it takes about 60 ms longer to exit (#15444): every
 # test process and every app exit on DX12 or Vulkan. Delay-loaded, it loads on the first WGL
