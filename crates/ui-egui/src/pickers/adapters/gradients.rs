@@ -203,6 +203,15 @@ pub(crate) fn gradients_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
     {
         state.set_selected_item("gradients", &group.name, &[], key);
     }
+    // The browser handles pointer releases while painting its rows, then returns semantic actions
+    // for this adapter to apply. Keep a snapshot of the state that controls visible group/card
+    // paint so the final repaint can be requested after those actions have been applied and the
+    // moved-out state has been committed back to the app.
+    let selection_before = state.browser_selection.get("gradients").cloned();
+    let expanded_before = state.layout.expanded_groups.clone();
+    let collapsed_before = state.layout.toggled.clone();
+    let group_rename_before = state.inline_group_renaming.clone();
+    let item_rename_before = state.item_renaming.clone();
     let root_items: std::collections::BTreeSet<String> =
         library.iter().find(|group| group.name == ROOT_ITEMS_GROUP).into_iter().flat_map(|group| group.items.iter().map(|item| item.name.clone())).collect();
     // Preserve the canonical mixed root sequence written by commit_hierarchy_move. Rebuilding
@@ -298,6 +307,7 @@ pub(crate) fn gradients_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
         )
     };
     let mut events = events;
+    let had_browser_actions = !events.is_empty();
     if events.iter().any(|event| matches!(event, BrowserAction::New)) {
         events.retain(|event| !matches!(event, BrowserAction::New));
         request_new_gradient_preset(ui.ctx());
@@ -346,6 +356,17 @@ pub(crate) fn gradients_panel(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
         app.ui.presets_ui.selected.remove("gradients");
     }
     app.ui.gradient_browser = state;
+    let browser_visual_state_changed = selection_before != app.ui.gradient_browser.browser_selection.get("gradients").cloned()
+        || expanded_before != app.ui.gradient_browser.layout.expanded_groups
+        || collapsed_before != app.ui.gradient_browser.layout.toggled
+        || group_rename_before != app.ui.gradient_browser.inline_group_renaming
+        || item_rename_before != app.ui.gradient_browser.item_renaming;
+    // This is intentionally after action dispatch and the state commit above. In particular,
+    // double-click rename is applied by `apply_gradient_action` after `picker_shell` has finished
+    // painting; requesting a frame only in the row gesture misses that state transition.
+    if browser_visual_state_changed || had_browser_actions {
+        ui.ctx().request_repaint();
+    }
     crate::pickers::state::persist_gradients(app, ui.ctx());
 }
 

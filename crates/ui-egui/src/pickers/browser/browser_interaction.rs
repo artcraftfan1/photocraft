@@ -33,6 +33,30 @@ struct BrowserDragGhost {
     press_origin: Option<Pos2>,
 }
 
+/// Keep a memoized dock picker live while its floating drag preview follows the pointer elsewhere.
+/// The panel body normally replays while the pointer is over the canvas, so the pointer position
+/// must participate in that panel's version for the duration of this gesture.
+pub(crate) fn set_picker_drag_active(ctx: &egui::Context, panel: &str, active: bool) {
+    let id = egui::Id::new(("picker-floating-drag-active", panel));
+    ctx.data_mut(|data| {
+        if active {
+            data.insert_temp(id, true);
+        } else {
+            data.remove::<bool>(id);
+        }
+    });
+}
+
+/// Pointer coordinates included in a picker panel's memo version only during an active asset drag.
+pub(crate) fn picker_drag_repaint_key(ctx: &egui::Context, panel: &str) -> Option<(u32, u32)> {
+    let id = egui::Id::new(("picker-floating-drag-active", panel));
+    let active = ctx.data(|data| data.get_temp::<bool>(id).unwrap_or(false));
+    if !active || !ctx.input(|input| input.pointer.primary_down()) {
+        return None;
+    }
+    Some(ctx.pointer_interact_pos().map_or((u32::MAX, u32::MAX), |pointer| (pointer.x.to_bits(), pointer.y.to_bits())))
+}
+
 /// Keep a dragged card/header pressed against the browser viewport edges while the pointer is inside it.
 pub(crate) fn browser_drag_ghost_rect(
     ui: &egui::Ui,
@@ -44,6 +68,11 @@ pub(crate) fn browser_drag_ghost_rect(
 ) -> Option<Rect> {
     let ctx = ui.ctx();
     let id = egui::Id::new(("preset-browser-drag-ghost", panel));
+    if !ctx.input(|input| input.pointer.primary_down()) {
+        ctx.data_mut(|data| data.remove::<BrowserDragGhost>(id));
+        set_picker_drag_active(ctx, panel, false);
+        return None;
+    }
     let has_panel_payload = egui::DragAndDrop::payload::<AssetDrag>(ctx).is_some_and(|payload| match payload.as_ref() {
         AssetDrag::Preset { scope, .. } | AssetDrag::CanonicalGroup { scope, .. } => scope == panel,
     });
@@ -65,6 +94,7 @@ pub(crate) fn browser_drag_ghost_rect(
                 press_origin.filter(|origin| source_rect.contains(*origin)).map(|origin| origin - source_rect.min).unwrap_or_else(|| source_rect.size() * 0.5);
             ctx.data_mut(|data| data.insert_temp(id, BrowserDragGhost { source: source.clone(), origin: source_rect, grab_offset, press_origin }));
         }
+        set_picker_drag_active(ctx, panel, true);
     }
     let ghost = ctx.data(|data| data.get_temp::<BrowserDragGhost>(id))?;
     if ghost.source != source {
@@ -379,10 +409,6 @@ pub(super) fn apply_browser_node_selection(
     } else {
         sink.select_node(panel, id.clone(), modifiers.ctrl);
     }
-    // Selection is painted earlier in this UI pass than the pointer-release response is handled.
-    // Schedule a follow-up pass so the selected state is visible immediately, even when the
-    // pointer remains stationary and the host event loop would otherwise go idle.
-    ui.ctx().request_repaint();
 }
 
 /// Apply shared click/double-click selection semantics and emit the corresponding browser action.

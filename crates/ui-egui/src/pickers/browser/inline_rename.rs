@@ -5,7 +5,7 @@ use egui::{Rect, pos2, vec2};
 use crate::pickers::browser::asset_browser::{BrowserAction, ItemView};
 
 /// Transient item rename target. Item keys are only unique inside their owning domain group.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, Hash, PartialEq)]
 pub(crate) struct ItemRenameState {
     pub(crate) panel: String,
     pub(crate) group: String,
@@ -16,7 +16,7 @@ pub(crate) struct ItemRenameState {
 }
 
 /// Transient inline group rename target, identified by its owning group and folder path.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, Hash, PartialEq)]
 pub(crate) struct InlineGroupRenameState {
     pub(crate) panel: String,
     pub(crate) group: String,

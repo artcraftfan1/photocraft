@@ -26,6 +26,7 @@ pub fn builtin_groups() -> Vec<Group<String>> {
 /// write moves the presets' revision, which the menus and the preset views rebuild on, and the Patterns panel syncs
 /// in every pass it shows.
 pub fn sync(s: &mut Session) {
+    super::collisions::make_pattern_names_unique(&mut s.patterns.items);
     let lib = &s.patterns.items;
     let in_lib = |id: &String| lib.iter().any(|p| &p.id == id);
     let groups = &s.presets().pattern_groups;
@@ -168,7 +169,7 @@ fn edit(s: &mut Session, p: &Value) -> Result<Value> {
         "deleteGroup" => {
             // Deleting a folder deletes its patterns, as in Photoshop.
             let g = req_str(p, "group", CMD)?;
-            let i = s.presets().pattern_groups.iter().position(|x| x.name == g).ok_or_else(|| bad(CMD, format!("no group \"{g}\"")))?;
+            let i = s.presets().pattern_groups.iter().position(|x| x.name.eq_ignore_ascii_case(g)).ok_or_else(|| bad(CMD, format!("no group \"{g}\"")))?;
             let gone = s.presets_mut().pattern_groups.remove(i);
             s.patterns.items.retain(|q| !gone.items.contains(&q.id));
             json!({"group": g, "deleted": gone.items.len()})
@@ -185,6 +186,41 @@ fn edit(s: &mut Session, p: &Value) -> Result<Value> {
     sync(s);
     presets_changed(s);
     Ok(r)
+}
+
+fn reset(s: &mut Session, p: &Value) -> Result<Value> {
+    let append = p.get("append").and_then(Value::as_bool).unwrap_or(false);
+    let defaults = crate::pattern_cmds::builtin();
+    let default_groups = builtin_groups();
+    if append {
+        let mut ids = std::collections::HashMap::new();
+        let mut names = s.patterns.items.iter().map(|item| item.display_name().to_string()).collect::<Vec<_>>();
+        for pattern in defaults {
+            // Pattern IDs include their names; construct a new Pattern after resolving a collision.
+            let name = super::collisions::unique_name_from_names(&names, pattern.display_name());
+            names.push(name.clone());
+            let copy = photocraft_doc::Pattern::new(name, pattern.surface, pattern.width, pattern.height);
+            ids.insert(pattern.id, copy.id.clone());
+            s.patterns.items.push(copy);
+        }
+        for mut group in default_groups {
+            group.name = super::collisions::unique_group_name(&s.presets().pattern_groups, &group.name);
+            for id in &mut group.items {
+                if let Some(mapped) = ids.get(id) {
+                    *id = mapped.clone();
+                }
+            }
+            s.presets_mut().pattern_groups.push(group);
+        }
+    } else {
+        s.patterns.items = defaults;
+        s.presets_mut().pattern_groups = default_groups;
+        if s.presets().pattern.as_ref().is_some_and(|id| !s.patterns.items.iter().any(|item| &item.id == id)) {
+            s.presets_mut().pattern = None;
+        }
+    }
+    presets_changed(s);
+    Ok(json!({"groups": s.presets().pattern_groups.len(), "patterns": s.patterns.items.len()}))
 }
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -237,6 +273,16 @@ pub fn specs() -> Vec<CommandSpec> {
             params: super::GROUP_EDIT_PARAMS,
             enabled: always,
             run: edit,
+            journal: true,
+        },
+        CommandSpec {
+            id: "pattern.presets.reset",
+            label: "Reset Pattern Presets",
+            menu: &[],
+            shortcut: None,
+            params: r#"{"append":bool=false}"#,
+            enabled: always,
+            run: reset,
             journal: true,
         },
     ]

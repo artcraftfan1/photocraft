@@ -154,7 +154,7 @@ pub(crate) fn title_bar(app: &PhotocraftApp) -> u64 {
 /// type being edited, which Glyphs inserts at; Character, Properties and Glyphs list the font families
 /// ([`families_key`](crate::type_tool::families_key)). Every other panel shows only what every version holds.
 pub(crate) fn panel(app: &PhotocraftApp, id: &str) -> u64 {
-    match id {
+    let content = match id {
         "navigator" => version(app, (view(app), adjustment_preview(app))),
         "layers" => {
             let filter_pick = app.session.active().and_then(|st| app.smart_filter_picks.get(&st.doc.id).copied());
@@ -188,13 +188,32 @@ pub(crate) fn panel(app: &PhotocraftApp, id: &str) -> u64 {
         "character" => version(app, (colours(app), type_defaults(app), text_target(app), crate::type_tool::families_key())),
         "paragraph" => version(app, (type_defaults(app), text_target(app))),
         "glyphs" => version(app, (text_target(app), crate::type_tool::families_key())),
-        // The Gradients browser owns transient UI state (search text, selection, expansion, view
-        // mode and scroll-related layout). Include it so the memoized panel body is rebuilt when
-        // those controls change instead of replaying a stale frame and dropping focus/input.
-        "gradients" => version(app, (colours(app), serialized(&app.ui.gradient_browser))),
+        // The Gradients browser owns transient UI state as well as its serialized layout. Its
+        // canonical selection and inline rename editors are `serde(skip)`, so hashing only the
+        // serialized state leaves the memoized dock body stale after group clicks and double-click
+        // rename. Include those fields explicitly so a repaint executes the panel with its new UI.
+        "gradients" => version(
+            app,
+            (
+                colours(app),
+                serialized(&app.ui.gradient_browser),
+                &app.ui.gradient_browser.browser_selection,
+                &app.ui.gradient_browser.browser_selection_anchor,
+                &app.ui.gradient_browser.inline_group_renaming,
+                &app.ui.gradient_browser.item_renaming,
+                &app.ui.gradient_browser.item_rename_queue,
+            ),
+        ),
         "color" | "swatches" | "gradientEditor" => version(app, colours(app)),
         _ => version(app, ()),
-    }
+    };
+    // Dock panel bodies replay their last shapes while input is elsewhere. Picker drag ghosts
+    // are painted by the picker body itself, so include the pointer only for an active picker
+    // drag; this reruns that one panel as the ghost crosses the canvas without waking every dock
+    // body for ordinary pointer movement.
+    let drag_pointer = crate::pickers::kind::PickerKind::from_panel(id)
+        .and_then(|_| crate::pickers::browser::browser_interaction::picker_drag_repaint_key(app.ctx(), id));
+    version(app, (content, drag_pointer))
 }
 
 /// The version of a panel in the dock whose body does not show: its title and icon, which every version holds.

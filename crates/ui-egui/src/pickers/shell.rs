@@ -72,7 +72,8 @@ pub(crate) fn picker_shell(ui: &mut egui::Ui, st: &mut PresetUi, adapter: &mut B
 
     events.extend(if st.recents_visible(&panel) {
         let recent_options = crate::pickers::recents_bar::Options::for_panel(&panel);
-        with_horizontal_inset(ui, 7.0, |ui| crate::pickers::recents_bar::show(ui, st, adapter, recent_options))
+        let scrollbar_gutter = ui.spacing().scroll.allocated_width();
+        with_horizontal_insets(ui, 7.0, 7.0 + scrollbar_gutter, |ui| crate::pickers::recents_bar::show(ui, st, adapter, recent_options))
     } else {
         Vec::new()
     });
@@ -95,7 +96,24 @@ pub(crate) fn picker_shell(ui: &mut egui::Ui, st: &mut PresetUi, adapter: &mut B
     browser_ui.set_min_size(browser_size);
     browser_ui.set_max_size(browser_size);
     browser_ui.set_clip_rect(browser_ui.clip_rect().intersect(browser_rect));
+    // The browser paints rows before it handles their release gestures. Selection and expansion
+    // mutate `st` during that pass, while inline-rename actions are deliberately returned to the
+    // adapter and applied only after this shell returns. Capture the visual state at the shell
+    // boundary so both kinds of changes reliably schedule the frame that paints the new state.
+    let selection_before = st.browser_selection.get(&panel).cloned();
+    let expanded_before = st.layout.expanded_groups.clone();
+    let collapsed_before = st.layout.toggled.clone();
+    let group_rename_before = st.inline_group_renaming.clone();
+    let item_rename_before = st.item_renaming.clone();
     events.extend(browser(&mut browser_ui, st, adapter, allocated_h));
+    let browser_visual_state_changed = selection_before != st.browser_selection.get(&panel).cloned()
+        || expanded_before != st.layout.expanded_groups
+        || collapsed_before != st.layout.toggled
+        || group_rename_before != st.inline_group_renaming
+        || item_rename_before != st.item_renaming;
+    if browser_visual_state_changed || !events.is_empty() {
+        ui.ctx().request_repaint();
+    }
     for event in &events {
         if let BrowserAction::SelectItem { group, group_path, key } = event {
             st.record_recent_item(&panel, group, group_path, key);
@@ -154,15 +172,20 @@ pub(crate) fn picker_shell(ui: &mut egui::Ui, st: &mut PresetUi, adapter: &mut B
 /// Lay out a single control row inside a small horizontal inset without narrowing the browser
 /// viewport that follows it.
 pub(super) fn with_horizontal_inset<R>(ui: &mut egui::Ui, inset: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    with_horizontal_insets(ui, inset, inset, add)
+}
+
+/// Lay out one control row with independent left and right insets.
+fn with_horizontal_insets<R>(ui: &mut egui::Ui, left_inset: f32, right_inset: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.horizontal(|ui| {
-        ui.add_space(inset);
+        ui.add_space(left_inset);
         // Constrain the actual child max-rect, rather than only changing its requested width.
         // This matters for recents_bar, which allocates an exact-width strip from available_width.
         let available = ui.available_rect_before_wrap();
-        let content_rect = egui::Rect::from_min_max(available.min, egui::pos2((available.right() - inset).max(available.left()), available.bottom()));
+        let content_rect = egui::Rect::from_min_max(available.min, egui::pos2((available.right() - right_inset).max(available.left()), available.bottom()));
         let layout = ui.layout().clone();
         let result = ui.scope_builder(egui::UiBuilder::new().max_rect(content_rect).layout(layout), add).inner;
-        ui.add_space(inset);
+        ui.add_space(right_inset);
         result
     })
     .inner

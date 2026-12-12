@@ -22,6 +22,7 @@
 //! [`PresetState::to_json`] (saved under `"presets"` by [`SavedPrefsExt::prefs_to_json`](crate::prefs::SavedPrefsExt::prefs_to_json)).
 
 pub mod clone_source;
+pub mod collisions;
 pub mod curves;
 pub mod gradients;
 pub mod patterns;
@@ -320,49 +321,38 @@ impl PresetsExt for Session {
             st.gradient = g;
         }
         let saved_current = st.gradient.clone();
-        if let Some(g) = p.gradients {
+        let mut collisions_changed = false;
+        if let Some(mut g) = p.gradients {
+            let selected_position = g.iter().enumerate().find_map(|(group_index, group)| {
+                group.items.iter().position(|item| item == &saved_current).map(|item_index| (group_index, item_index))
+            });
+            collisions_changed |= collisions::make_group_item_names_unique(&mut g);
+            collisions_changed |= collisions::make_group_names_unique(&mut g);
             st.gradients = g;
-            // Older imports could contain duplicate names, which alias panel selections.
-            // Reserve all original names so a duplicate cannot steal a later preset's name.
-            // Lookup is case-sensitive: Foo and FOO are already independently addressable.
-            let mut reserved: std::collections::HashSet<String> =
-                st.gradients.iter().flat_map(|group| group.items.iter().map(|item| item.name.clone())).collect();
-            let mut seen = std::collections::HashSet::new();
-            let mut next = std::collections::HashMap::<String, usize>::new();
-            for group in &mut st.gradients {
-                for item in &mut group.items {
-                    if seen.insert(item.name.clone()) {
-                        continue;
-                    }
-                    let suffix = next.entry(item.name.clone()).or_insert(2);
-                    loop {
-                        let candidate = format!("{} {}", item.name, suffix);
-                        *suffix = suffix.saturating_add(1);
-                        if reserved.insert(candidate.clone()) {
-                            if *item == saved_current {
-                                st.gradient.name = candidate.clone();
-                            }
-                            item.name = candidate;
-                            break;
-                        }
-                    }
-                }
+            if let Some(item) = selected_position.and_then(|(g, i)| st.gradients.get(g).and_then(|group| group.items.get(i))) {
+                st.gradient.name = item.name.clone();
             }
         }
         if let Some(g) = p.styles {
             st.styles = g;
+            collisions_changed |= collisions::make_group_item_names_unique(&mut st.styles);
+            collisions_changed |= collisions::make_group_names_unique(&mut st.styles);
         }
         if let Some(g) = p.shapes {
             st.shapes = g;
+            collisions_changed |= collisions::make_group_item_names_unique(&mut st.shapes);
+            collisions_changed |= collisions::make_group_names_unique(&mut st.shapes);
         }
         if let Some(g) = p.pattern_groups {
             st.pattern_groups = g;
+            collisions_changed |= collisions::make_group_names_unique(&mut st.pattern_groups);
         }
         if let Some(id) = p.pattern {
             st.pattern = Some(id);
         }
         if let Some(t) = p.tool_presets {
             st.tool_presets = tools::load(t);
+            collisions_changed |= collisions::make_flat_item_names_unique(&mut st.tool_presets);
         }
         if let Some(d) = p.documents {
             st.documents = crate::document_preset_cmds::load(d);
@@ -379,6 +369,7 @@ impl PresetsExt for Session {
         if let Some(mut g) = p.swatches {
             // A hand-edited preferences file can't make the library unbounded.
             crate::swatch_cmds::cap_library(&mut g);
+            collisions_changed |= collisions::make_swatches_unique(&mut g);
             st.swatches = g;
         }
         if let Some(c) = p.contours.filter(Value::is_array) {
@@ -401,6 +392,9 @@ impl PresetsExt for Session {
         }
         if st.curves_preset.as_ref().is_some_and(|name| !st.curves_presets.iter().any(|preset| &preset.name == name)) {
             st.curves_preset = None;
+        }
+        if collisions_changed {
+            presets_changed(self);
         }
     }
 }
@@ -454,8 +448,8 @@ pub(crate) fn find_in<'a, I: IntoIterator<Item = &'a str>>(
     groups
         .into_iter()
         .enumerate()
-        .filter(|(_, (g, _))| group.is_none_or(|n| *g == n))
-        .find_map(|(gi, (_, items))| items.into_iter().position(|i| i == name).map(|ii| (gi, ii)))
+        .filter(|(_, (g, _))| group.is_none_or(|n| g.eq_ignore_ascii_case(n)))
+        .find_map(|(gi, (_, items))| items.into_iter().position(|i| i.eq_ignore_ascii_case(name)).map(|ii| (gi, ii)))
 }
 
 /// `base`, or `base {first}`, `base {first + 1}`… the first of them `taken` does not claim.
@@ -479,14 +473,14 @@ pub(crate) fn unique_group(base: &str, taken: impl Fn(&str) -> bool) -> String {
 /// `base`, or `base 2`, `base 3`… so names stay unique across all groups (Photoshop allows
 /// duplicates, but agents address presets by name).
 pub(crate) fn unique_name<T: Named>(groups: &[Group<T>], base: &str) -> String {
-    unique_name_by(base, |n| groups.iter().any(|g| g.items.iter().any(|i| i.name() == n)))
+    collisions::unique_name(groups, base)
 }
 
 /// Index of `group` (created at the end when missing), or the first group (created as
 /// "Presets" when there is none).
 pub(crate) fn group_index<T>(groups: &mut Vec<Group<T>>, group: Option<&str>) -> usize {
     match group {
-        Some(n) => groups.iter().position(|g| g.name == n).unwrap_or_else(|| {
+        Some(n) => groups.iter().position(|g| g.name.eq_ignore_ascii_case(n)).unwrap_or_else(|| {
             groups.push(Group::new(n, Vec::new()));
             groups.len() - 1
         }),
@@ -508,7 +502,7 @@ pub(crate) fn edit_groups<T: Named>(groups: &mut Vec<Group<T>>, action: &str, p:
             let name = req_str(p, "preset", cmd)?;
             let to = req_str(p, "name", cmd)?.to_string();
             let (gi, ii) = find(groups, name, group).ok_or_else(|| bad(cmd, format!("no preset \"{name}\"")))?;
-            if name != to && find(groups, &to, None).is_some() {
+            if !name.eq_ignore_ascii_case(&to) && find(groups, &to, None).is_some() {
                 return Err(bad(cmd, format!("a preset named \"{to}\" already exists")));
             }
             groups[gi].items[ii].set_name(to.clone());
@@ -548,16 +542,15 @@ pub(crate) fn edit_groups<T: Named>(groups: &mut Vec<Group<T>>, action: &str, p:
         }
         "newGroup" => {
             let base = str_param(p, "name").unwrap_or("Group");
-            let taken = |n: &str| groups.iter().any(|g| g.name == n);
-            let name = if taken(base) { (1..).map(|i| format!("{base} {i}")).find(|n| !taken(n)).unwrap_or_default() } else { base.to_string() };
+            let name = collisions::unique_group_name(groups, base);
             groups.push(Group::new(&name, Vec::new()));
             Ok(json!({"group": name}))
         }
         "renameGroup" => {
             let g = req_str(p, "group", cmd)?;
             let to = req_str(p, "name", cmd)?.to_string();
-            let i = groups.iter().position(|x| x.name == g).ok_or_else(|| bad(cmd, format!("no group \"{g}\"")))?;
-            if g != to && groups.iter().any(|x| x.name == to) {
+            let i = groups.iter().position(|x| x.name.eq_ignore_ascii_case(g)).ok_or_else(|| bad(cmd, format!("no group \"{g}\"")))?;
+            if !g.eq_ignore_ascii_case(&to) && groups.iter().any(|x| x.name.eq_ignore_ascii_case(&to)) {
                 return Err(bad(cmd, format!("a group named \"{to}\" already exists")));
             }
             groups[i].name = to.clone();
@@ -565,7 +558,7 @@ pub(crate) fn edit_groups<T: Named>(groups: &mut Vec<Group<T>>, action: &str, p:
         }
         "deleteGroup" => {
             let g = req_str(p, "group", cmd)?;
-            let i = groups.iter().position(|x| x.name == g).ok_or_else(|| bad(cmd, format!("no group \"{g}\"")))?;
+            let i = groups.iter().position(|x| x.name.eq_ignore_ascii_case(g)).ok_or_else(|| bad(cmd, format!("no group \"{g}\"")))?;
             let removed = groups.remove(i);
             Ok(json!({"group": g, "deleted": removed.items.len()}))
         }

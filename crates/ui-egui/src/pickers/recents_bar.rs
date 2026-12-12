@@ -1,7 +1,7 @@
 //! Shared recently-picked strip for every asset picker using the standard shell.
 
 use crate::pickers::browser::asset_browser::{BrowserAction, BrowserAdapter, GroupView, ItemPaintState};
-use crate::pickers::browser::browser_interaction::{AssetDrag, asset_browser_take_release};
+use crate::pickers::browser::browser_interaction::{AssetDrag, asset_browser_take_release, set_picker_drag_active};
 use crate::pickers::state::{PresetUi, RecentPickerItem};
 use egui::{Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2};
 
@@ -158,6 +158,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut PresetUi, adapter: &mut Browse
         let grab_offset = press.filter(|point| rect.contains(*point)).map(|point| point - rect.min).unwrap_or(rect.size() * 0.5);
         if let Some(item) = recent.get(index) {
             ui.ctx().data_mut(|data| data.insert_temp(drag_id, RecentDrag { item: item.clone(), origin: rect, grab_offset }));
+            set_picker_drag_active(ui.ctx(), panel, true);
         }
         craft::ui::runtime::cursor::request(
             ui.ctx(),
@@ -224,6 +225,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut PresetUi, adapter: &mut Browse
         let from = recent.iter().position(|item| item == &drag.item).or(drag_finished);
         let Some(from) = from else {
             ui.ctx().data_mut(|data| data.remove::<RecentDrag>(drag_id));
+            set_picker_drag_active(ui.ctx(), panel, false);
             return events;
         };
         // egui suppresses `clicked` once a click-and-drag response crosses the drag threshold.
@@ -262,6 +264,7 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut PresetUi, adapter: &mut Browse
             events.push(action);
         }
         ui.ctx().data_mut(|data| data.remove::<RecentDrag>(drag_id));
+        set_picker_drag_active(ui.ctx(), panel, false);
     }
     events
 }

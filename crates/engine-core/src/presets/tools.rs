@@ -62,7 +62,7 @@ pub(crate) fn load(value: Value) -> Vec<ToolPreset> {
         }
         let Ok(mut preset) = serde_json::from_value::<ToolPreset>(entry.clone()) else { continue };
         let Ok(name) = checked_name(&preset.name, "") else { continue };
-        if preset.tool.trim().is_empty() || presets.iter().any(|p| p.name == name) {
+        if preset.tool.trim().is_empty() {
             continue;
         }
         if !preset.options.is_object() {

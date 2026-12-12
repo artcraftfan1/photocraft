@@ -75,14 +75,16 @@ fn locate_swatch(groups: &[SwatchGroup], name: &str, group: Option<&str>) -> Opt
     crate::presets::find_in(groups.iter().map(|g| (g.name.as_str(), g.entries.iter().map(|e| e.name.as_str()))), name, group)
 }
 
-/// `base`, or `base 2`, `base 3`… so swatch names stay unique across all groups.
+/// `base`, or `base_1`, `base_2`… so swatch names stay unique across all groups.
 fn unique_swatch_name(groups: &[SwatchGroup], base: &str) -> String {
-    crate::presets::unique_name_by(base, |n| groups.iter().any(|g| g.entries.iter().any(|e| e.name == n)))
+    let names = groups.iter().flat_map(|group| group.entries.iter().map(|entry| entry.name.clone())).collect::<Vec<_>>();
+    crate::presets::collisions::unique_name_from_names(&names, base)
 }
 
 /// `base`, or `base 1`, `base 2`… so group names stay unique.
 fn unique_group(groups: &[SwatchGroup], base: &str) -> String {
-    crate::presets::unique_group(base, |n| groups.iter().any(|g| g.name == n))
+    let names = groups.iter().map(|group| group.name.clone()).collect::<Vec<_>>();
+    crate::presets::collisions::unique_group_name_from_names(&names, base)
 }
 
 /// The swatch a command names: `"swatch"` (name, narrowed by `"group"`) or `"index"`.
@@ -393,18 +395,13 @@ fn reset(s: &mut Session, p: &Value) -> Result<Value> {
         None | Some(Value::Null) => false,
         Some(v) => v.as_bool().ok_or_else(|| bad(CMD, "`append` must be true or false"))?,
     };
-    let mut b = default_swatches();
+    let b = default_swatches();
     if append {
         if total(&s.presets().swatches) + total(&b) > MAX_SWATCHES || s.presets().swatches.len() + b.len() > MAX_GROUPS {
             return Err(bad(CMD, "the Swatches panel is full"));
         }
-        for g in &mut b {
-            g.name = unique_group(&s.presets().swatches, &g.name);
-            for sw in &mut g.entries {
-                sw.name = unique_swatch_name(&s.presets().swatches, &sw.name);
-            }
-            s.presets_mut().swatches.push(g.clone());
-        }
+        s.presets_mut().swatches.extend(b);
+        crate::presets::collisions::make_swatches_unique(&mut s.presets_mut().swatches);
     } else {
         s.presets_mut().swatches = b;
     }
@@ -528,39 +525,18 @@ fn import(s: &mut Session, p: &Value) -> Result<Value> {
     if total(&base) + total(&groups) > MAX_SWATCHES || base.len() + groups.len() > MAX_GROUPS {
         return Err(bad(CMD, format!("too many swatches: the panel holds at most {MAX_SWATCHES} in {MAX_GROUPS} groups")));
     }
+    let existing_groups = base.len();
     let mut lib = base;
     let count = total(&groups);
-    let mut names = Vec::with_capacity(groups.len());
-    // Names stay unique across the library (agents address swatches by name).
-    let mut next: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    let mut taken: std::collections::HashSet<String> = lib.iter().flat_map(|g| g.entries.iter().map(|i| i.name.clone())).collect();
-    // Group names are numbered from 1 as in `unique_group` ("Grays 1"), and the numbering
-    // resumes per base name.
-    let mut group_next: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    let mut group_taken: std::collections::HashSet<String> = lib.iter().map(|g| g.name.clone()).collect();
     for mut g in groups {
         g.name = clip(&g.name);
-        if group_taken.contains(&g.name) {
-            let from = group_next.get(&g.name).copied().unwrap_or(1);
-            let (i, n) = (from..).map(|i| (i, format!("{} {i}", g.name))).find(|(_, n)| !group_taken.contains(n)).unwrap_or((from, g.name.clone()));
-            group_next.insert(g.name.clone(), i + 1);
-            g.name = n;
-        }
-        group_taken.insert(g.name.clone());
         for sw in &mut g.entries {
             sw.name = clip(&sw.name);
-            if taken.contains(&sw.name) {
-                // Resume numbering per base name, so a file of identical names stays linear.
-                let from = next.get(&sw.name).copied().unwrap_or(2);
-                let (i, n) = (from..).map(|i| (i, format!("{} {i}", sw.name))).find(|(_, n)| !taken.contains(n)).unwrap_or((from, sw.name.clone()));
-                next.insert(sw.name.clone(), i + 1);
-                sw.name = n;
-            }
-            taken.insert(sw.name.clone());
         }
-        names.push(g.name.clone());
         lib.push(g);
     }
+    crate::presets::collisions::make_swatches_unique(&mut lib);
+    let names = lib.iter().skip(existing_groups).map(|group| group.name.clone()).collect::<Vec<_>>();
     s.presets_mut().swatches = lib;
     presets_changed(s);
     Ok(json!({"format": format.extension(), "mode": mode, "groups": names, "count": count, "warnings": warnings}))
